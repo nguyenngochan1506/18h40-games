@@ -401,7 +401,13 @@ impl Room {
             .members
             .iter()
             .find(|member| member.view.id == game.seats()[seat].member_id)?;
-        Some(member.offline_since?.max(game.waiting_since()) + self.config.offline_timeout)
+        let offline = member
+            .offline_since
+            .map(|since| since.max(game.waiting_since()) + self.config.offline_timeout);
+        [offline, game.action_deadline()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn drive_game(&mut self, now: Instant) {

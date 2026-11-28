@@ -29,6 +29,11 @@ pub(crate) trait GameSession: Send {
     fn seats(&self) -> &[GameSeat];
     /// Reset only when the awaited decision changes, including a new frame for the same seat.
     fn waiting_since(&self) -> Instant;
+    /// When the awaited seat runs out of time and the default step is applied; None means
+    /// the game sets no limit. Independent of the offline timeout.
+    fn action_deadline(&self) -> Option<Instant> {
+        None
+    }
     fn is_over(&self) -> bool;
     fn view(&self, member: &str) -> GameView;
     fn snapshot(&mut self, member: &str) -> GameSnapshot {

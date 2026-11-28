@@ -12,7 +12,12 @@ export type GameConfig = { mode: GameMode, roles: RoleCounts,
 /**
  * Enabled expansions; empty (the default, also when absent) is the plain base game.
  */
-expansions: Array<Expansion>, };
+expansions: Array<Expansion>,
+/**
+ * Seconds a seat may take per action before the server plays the default one; `None`
+ * (the default, also when absent) is unlimited. The engine itself ignores it.
+ */
+action_limit_secs?: number, };
 
 export type PlayerId = number;
 
