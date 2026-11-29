@@ -718,7 +718,7 @@ async fn table_presence_is_scoped_validated_rate_limited_and_resets_immediately(
                 == enabled
         })
         .await;
-        host.send(bang_presence(json!({"yaw":25,"pitch":-20,"lean":0})))
+        host.send(bang_presence(json!({"yaw":25,"pitch":-20,"dx":0,"dz":0})))
             .await;
         camera_fence(&mut host).await;
         camera_fence(&mut observer).await;
@@ -737,7 +737,7 @@ async fn table_presence_is_scoped_validated_rate_limited_and_resets_immediately(
         let (mut outsider, _) = server.create("Outsider").await;
 
         spectator
-            .send(bang_presence(json!({"yaw":30,"pitch":-20,"lean":0})))
+            .send(bang_presence(json!({"yaw":30,"pitch":-20,"dx":0,"dz":0})))
             .await;
         camera_fence(&mut spectator).await;
         for (yaw, pitch) in [
@@ -748,19 +748,29 @@ async fn table_presence_is_scoped_validated_rate_limited_and_resets_immediately(
             (0, 10),
             (0, -31),
         ] {
-            host.send(bang_presence(json!({"yaw":yaw,"pitch":pitch,"lean":0})))
+            host.send(bang_presence(
+                json!({"yaw":yaw,"pitch":pitch,"dx":0,"dz":0}),
+            ))
+            .await;
+        }
+        for (dx, dz) in [(-23, -20), (23, -20), (0, 1), (0, -66)] {
+            host.send(bang_presence(json!({"yaw":0,"pitch":-20,"dx":dx,"dz":dz})))
                 .await;
         }
-        for lean in [-1, 11] {
-            host.send(bang_presence(json!({"yaw":0,"pitch":-20,"lean":lean})))
-                .await;
+        for field in ["dx", "dz"] {
+            for invalid in [json!(0.5), json!("0"), Value::Null] {
+                let mut look = json!({"yaw":0,"pitch":-20,"dx":0,"dz":0});
+                look[field] = invalid;
+                host.send(bang_presence(look)).await;
+                host.error("invalid_message").await;
+            }
         }
         camera_fence(&mut host).await;
         camera_fence(&mut observer).await;
 
-        let look = json!({"yaw":40,"pitch":-35,"lean":4});
+        let look = json!({"yaw":40,"pitch":-35,"dx":4,"dz":-27});
         host.send(bang_presence(look.clone())).await;
-        host.send(bang_presence(json!({"yaw":60,"pitch":5,"lean":0})))
+        host.send(bang_presence(json!({"yaw":60,"pitch":5,"dx":0,"dz":0})))
             .await;
         host.send(bang_presence(Value::Null)).await;
         host.send(bang_presence(Value::Null)).await;
@@ -782,7 +792,7 @@ async fn table_presence_is_scoped_validated_rate_limited_and_resets_immediately(
         }
 
         tokio::time::advance(Duration::from_millis(150)).await;
-        let latest = json!({"yaw":-80,"pitch":-85,"lean":10});
+        let latest = json!({"yaw":-80,"pitch":-85,"dx":-22,"dz":-65});
         host.send(bang_presence(latest.clone())).await;
         assert_eq!(
             observer.until("table_presence").await["presence"]["payload"],
@@ -801,7 +811,7 @@ async fn table_presence_is_scoped_validated_rate_limited_and_resets_immediately(
             observer.until("table_presence").await["presence"]["payload"],
             Value::Null
         );
-        let newest = json!({"yaw":-20,"pitch":5,"lean":0});
+        let newest = json!({"yaw":-20,"pitch":5,"dx":0,"dz":0});
         replacement.send(bang_presence(newest.clone())).await;
         assert_eq!(
             observer.until("table_presence").await["presence"]["payload"],
@@ -816,7 +826,7 @@ async fn table_presence_is_scoped_validated_rate_limited_and_resets_immediately(
     let (mut other_game, _) = server.join(code(&joined), "Other").await;
     host.send(json!({"type":"start_game"})).await;
     host.until("game_started").await;
-    host.send(bang_presence(json!({"yaw":0,"pitch":-20,"lean":0})))
+    host.send(bang_presence(json!({"yaw":0,"pitch":-20,"dx":0,"dz":0})))
         .await;
     camera_fence(&mut host).await;
     camera_fence(&mut other_game).await;

@@ -56,7 +56,7 @@ impl GameModule for Module {
             && matches!(presence, GameTablePresence::Bang(look) if look.is_none_or(|look|
                 (-100..=100).contains(&look.yaw) && look.yaw % 5 == 0
                     && (-85..=5).contains(&look.pitch) && look.pitch % 5 == 0
-                    && (0..=10).contains(&look.lean)))
+                    && (-22..=22).contains(&look.dx) && (-65..=0).contains(&look.dz)))
     }
 
     fn start(

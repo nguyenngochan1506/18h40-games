@@ -5,7 +5,8 @@ use ts_rs::TS;
 pub struct BangCameraLook {
     pub yaw: i16,
     pub pitch: i16,
-    pub lean: i16,
+    pub dx: i16,
+    pub dz: i16,
 }
 
 /// Wire snapshots have no variant accepting a raw GameState.
