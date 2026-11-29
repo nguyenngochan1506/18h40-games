@@ -40,6 +40,14 @@ for (const game of ['uno', 'werewolf']) {
 }
 console.log('Production lazy UNO/Werewolf scaffolds: PASS');
 assert.ok(bangEntry.dynamicImports?.includes('src/games/bang/fx/ParticleRenderer.ts'), 'BANG chunk must lazily import the particle renderer');
+const firstPersonKey = 'src/games/bang/firstPerson/Board3D.tsx';
+visit('src/games/bang/index.ts');
+assert.ok(manifest[firstPersonKey]?.isDynamicEntry && !reachable.has(firstPersonKey), 'The 2D game must not eagerly load the first-person board');
+for (const key of reachable) {
+  const file = manifest[key].file;
+  if (file.endsWith('.js')) assert.ok(!(await readFile(join(dist, file), 'utf8')).includes('THREE.WebGLRenderer'), `Three.js leaked into the 2D bundle: ${file}`);
+}
+console.log('Production lazy first-person board: PASS');
 assert.match(await readFile(join(dist, particleChunk.file), 'utf8'), /WebGL/, 'Lazy particle chunk must contain the Pixi WebGL renderer');
 console.log(`Production lazy particle renderer: PASS (${particleChunk.file})`);
 console.log(`Production demo exclusion: PASS (${checked} JavaScript files checked)`);

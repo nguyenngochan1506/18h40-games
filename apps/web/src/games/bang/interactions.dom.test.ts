@@ -475,6 +475,44 @@ for (const success of [true, false]) test(`real Client drag ${success ? 'waits f
   assert.equal(sample.locked, false, 'Neither path adds an extra timer to unlock input');
 });
 
+test('BANG first-person HTML overlay can play a targeted card, respond, and end the game', async t => {
+  await vite.ssrLoadModule('/src/games/bang/GameResult.tsx');
+  const { container, root, settle } = await host(t);
+  const initial = structuredClone(demoGame);
+  assert.equal(initial.view.perspective, 'player');
+  initial.view.view.table.turn.player = 0;
+  initial.view.view.table.waiting = { player: 0, pending_id: null, kind: { type: 'turn' } };
+  const sent: Action[] = [];
+  let ended = false;
+  const render = async (game: BangSnapshot) => {
+    await act(async () => root.render(createElement(GameBoard, {
+      game, room: demoRoom, sendAction: action => sent.push(action),
+      endGame: () => { ended = true; }, firstPersonScene: createElement('div', { 'data-test-scene': '' }),
+    })));
+    await settle();
+  };
+  const button = (selector: string) => container.querySelector<HTMLButtonElement>(selector)!;
+  const click = async (selector: string) => { await act(async () => button(selector).click()); await settle(); };
+  await render(initial);
+  assert.ok(container.querySelector('.first-person-board [data-test-scene]'));
+  await click('.own-hand .hand-cards [data-card-id="1"]');
+  await click('button[aria-label="Nhắm tới Minh"]');
+  await click('.game-controls [data-primary-action="true"]:not(:disabled)');
+  assert.deepEqual(sent, [{ type: 'play', card: 1, target: 1 }]);
+
+  await render({ ...demoGame, seq: initial.seq + 1 });
+  await click('.own-hand .hand-cards [data-card-id="26"]');
+  await click('.game-controls [data-primary-action="true"]:not(:disabled)');
+  assert.deepEqual(sent.at(-1), { type: 'respond', pending_id: 12, card: 26 });
+  await click('button[aria-label="Mở nhật ký"]');
+  assert.ok(container.querySelector('.journal-open #table-journal .game-log'));
+
+  const table = { ...initial.view.view.table, winner: 'outlaws' } as const;
+  await render({ ...demoGame, seq: initial.seq + 2, view: { perspective: 'spectator', view: table } });
+  await click('.game-result button.action');
+  assert.equal(ended, true);
+});
+
 test('BANG spectator countdown uses receipt time, warns at ten and follows new game frames', async t => {
   const { container, root, settle } = await host(t);
   const room = { ...demoRoom, you: 'spectator' };

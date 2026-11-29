@@ -6,6 +6,7 @@
 .game-bang .bang-board { --ink: #382515; --paper: #e4c48a; --gold: #edc76c; --brass: #967145; position: relative; isolation: isolate; height: max(680px, 100svh); min-width: 0; overflow: hidden; color: #f0d8a4; font-family: Georgia, 'Times New Roman', serif; background: #21180f; }
 .game-bang .bang-board button, .game-bang .bang-board a { -webkit-tap-highlight-color: transparent; }
 .game-bang .bang-board button:focus-visible, .game-bang .bang-board a:focus-visible, .game-bang .bang-board [tabindex]:focus-visible { outline: 3px solid #ffe3a0; outline-offset: 3px; }
+.game-bang .board-render-notice { position: absolute; z-index: 24; top: 112px; right: 12px; max-width: 210px; margin: 0; padding: 6px 10px; border: 1px solid #b58b50; border-radius: 4px; background: #2d1e13; color: #f4dba3; font: 12px/1.4 system-ui, sans-serif; pointer-events: none; }
 .game-bang .saloon-scene, .game-bang .saloon-room, .game-bang .saloon-vignette { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .game-bang .saloon-scene { z-index: -2; }
 .game-bang .board-heading { position: absolute; z-index: 2; top: 12px; left: 50%; transform: translateX(-50%); text-align: center; width: 280px; pointer-events: none; }
