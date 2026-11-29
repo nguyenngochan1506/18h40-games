@@ -15,7 +15,7 @@ export const initialBangState: BangState = { game: null, log: [], nextLogId: 0, 
 
 export function receiveFrame(current: BangState, frame: GameFrame, viewer: number | null): BangState {
   if (frame.game.view.game !== 'bang' || frame.update && frame.update.game !== 'bang') throw new Error('Trạng thái không thuộc BANG!. Hãy kết nối lại.');
-  const game: BangSnapshot = { ...frame.game, view: frame.game.view.payload };
+  const game: BangSnapshot = { ...frame.game, view: frame.game.view.payload, clockDeadline: frame.clockDeadline };
   if (frame.reset) return { ...initialBangState, game, log: frame.reset === 'joined' ? [{ id: 0, text: 'Đã vào lại ván. Lịch sử trước đó không có; nhật ký bắt đầu từ trạng thái hiện tại.' }] : [], nextLogId: frame.reset === 'joined' ? 1 : 0 };
   if (!frame.update) return { ...current, game };
   const previous = current.game?.view;

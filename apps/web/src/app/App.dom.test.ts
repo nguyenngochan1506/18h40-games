@@ -127,6 +127,47 @@ test('creating pushes a room URL and leaving replaces it with the lobby', async 
   assert.equal(document.title, '18h40 — Phòng chơi cùng hội'); assert.equal(TestSocket.instances.length, 1);
 });
 
+test('BANG action limit draft follows room_state and omits the unlimited setting', async t => {
+  const fx = await mount(t, '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  const { room } = session;
+  if (room.settings.game !== 'bang') throw Error('BANG room required');
+  const limited = { ...room, settings: { game: 'bang' as const, payload: { ...room.settings.payload, action_limit_secs: 30 } } };
+  await fx.receive(session);
+
+  const radio = 'input[name="action-limit"]';
+  const apply = '.room-settings button[type="submit"]';
+  const checkedLimit = () => fx.container.querySelector<HTMLInputElement>(`${radio}:checked`)?.value;
+  const hasDraft = () => fx.container.querySelector('.room-settings')?.textContent?.includes('Thay đổi chưa áp dụng.');
+  const radios = [...fx.container.querySelectorAll<HTMLInputElement>(radio)];
+  assert.deepEqual(radios.map(input => input.labels?.[0]?.textContent), ['Không giới hạn', '15 giây', '30 giây', '45 giây', '60 giây', '90 giây']);
+  assert.equal(checkedLimit(), 'unlimited');
+  assert.equal(hasDraft(), false);
+
+  await fx.click(`${radio}[value="30"]`);
+  assert.equal(checkedLimit(), '30');
+  assert.equal(hasDraft(), true);
+  assert.equal(fx.connection.commands().length, 1);
+  await fx.click(apply);
+  assert.deepEqual(fx.connection.commands().at(-1), { v: PROTOCOL_VERSION, type: 'update_settings', settings: limited.settings });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: limited });
+  assert.equal(checkedLimit(), '30');
+  assert.equal(hasDraft(), false);
+
+  await fx.click(`${radio}[value="unlimited"]`);
+  assert.equal(hasDraft(), true);
+  await fx.click(apply);
+  assert.deepEqual(fx.connection.commands().at(-1), { v: PROTOCOL_VERSION, type: 'update_settings', settings: room.settings });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room });
+  assert.equal(checkedLimit(), 'unlimited');
+  assert.equal(hasDraft(), false);
+
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: { ...limited, you: '2' } }, false);
+  assert.equal(fx.container.querySelector<HTMLInputElement>(`fieldset:disabled ${radio}:checked`)?.value, '30');
+  assert.equal(fx.container.querySelector(apply), null);
+});
+
 test('only a waiting host can request a new game and the room follows the server snapshot', async t => {
   const { registry } = await vite.ssrLoadModule('/src/games/registry.ts');
   const fx = await mount(t, '/r/ABCDE', saved);

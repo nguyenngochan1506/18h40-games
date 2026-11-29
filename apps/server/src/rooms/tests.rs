@@ -341,3 +341,106 @@ async fn changing_game_broadcasts_the_new_room_and_preserves_rejoin() {
     drop(sender);
     task.await.unwrap();
 }
+
+fn limited_settings(secs: Option<u32>) -> GameSettings {
+    GameSettings::Bang(bang::GameConfig {
+        action_limit_secs: secs,
+        ..Default::default()
+    })
+}
+
+fn start_limited(secs: Option<u32>, now: Instant) -> Box<dyn GameSession> {
+    module(GameKind::Bang)
+        .start(game_seats(), &limited_settings(secs), Some(7), now)
+        .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn action_clock_reports_zero_after_the_deadline_until_the_next_step() {
+    let now = Instant::now();
+    let mut game = start_limited(Some(15), now);
+    tokio::time::advance(Duration::from_secs(16)).await;
+    assert_eq!(game.snapshot("1").clock_ms, Some(0));
+    game.apply_default(Instant::now()).unwrap();
+    assert_eq!(game.snapshot("1").clock_ms, Some(15_000));
+    assert_eq!(start_limited(None, now).snapshot("1").clock_ms, None);
+}
+
+#[test]
+fn action_limit_setting_accepts_only_the_listed_values() {
+    let module = module(GameKind::Bang);
+    for secs in [None, Some(15), Some(30), Some(45), Some(60), Some(90)] {
+        assert!(module.validate_settings(&limited_settings(secs), 4).is_ok());
+    }
+    for secs in [0, 1, 14, 31, 120, u32::MAX] {
+        assert_eq!(
+            module.validate_settings(&limited_settings(Some(secs)), 4),
+            Err(ErrorCode::InvalidSettings)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn action_clock_restarts_after_every_step_and_is_absent_without_a_limit() {
+    let now = Instant::now();
+    assert_eq!(start_limited(None, now).action_deadline(), None);
+    let mut game = start_limited(Some(30), now);
+    let limit = std::time::Duration::from_secs(30);
+    assert_eq!(game.action_deadline(), Some(now + limit));
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    let later = Instant::now();
+    game.apply_default(later).unwrap();
+    assert_eq!(game.action_deadline(), Some(later + limit));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_online_seat_that_outlasts_the_action_limit_gets_the_default_step() {
+    let (mut room, _) = timer_room(Phase::Playing, true);
+    let now = Instant::now();
+    let game = start_limited(Some(30), now);
+    let owner = game.awaited_seat().unwrap();
+    room.members[0].view.id = game.seats()[owner].member_id.clone();
+    room.host = room.members[0].view.id.clone();
+    room.game = Some(game);
+    let limit = std::time::Duration::from_secs(30);
+    assert_eq!(room.game_deadline(), Some(now + limit));
+    assert_eq!(room.next_deadline(now), Some(now + limit));
+    tokio::time::advance(std::time::Duration::from_secs(29)).await;
+    room.drive_game(Instant::now());
+    assert_eq!(room.game.as_ref().unwrap().seq(), 0);
+    tokio::time::advance(std::time::Duration::from_secs(2)).await;
+    room.drive_game(Instant::now());
+    assert!(room.game.as_ref().unwrap().seq() >= 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_an_action_limit_an_online_seat_is_never_timed_out() {
+    let (mut room, _) = timer_room(Phase::Playing, true);
+    let now = Instant::now();
+    let game = start_limited(None, now);
+    let owner = game.awaited_seat().unwrap();
+    room.members[0].view.id = game.seats()[owner].member_id.clone();
+    room.game = Some(game);
+    assert_eq!(room.game_deadline(), None);
+    tokio::time::advance(std::time::Duration::from_secs(3600)).await;
+    room.drive_game(Instant::now());
+    assert_eq!(room.game.as_ref().unwrap().seq(), 0);
+}
+
+#[test]
+fn action_limit_is_omitted_when_unset_and_round_trips_when_set() {
+    let unset = serde_json::to_value(bang::GameConfig::default()).unwrap();
+    assert!(unset.get("action_limit_secs").is_none());
+    let old: bang::GameConfig = serde_json::from_value(unset).unwrap();
+    assert_eq!(old.action_limit_secs, None);
+    let set = bang::GameConfig {
+        action_limit_secs: Some(45),
+        ..Default::default()
+    };
+    let json = serde_json::to_value(&set).unwrap();
+    assert_eq!(json["action_limit_secs"], 45);
+    assert_eq!(
+        serde_json::from_value::<bang::GameConfig>(json).unwrap(),
+        set
+    );
+}

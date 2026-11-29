@@ -475,6 +475,78 @@ for (const success of [true, false]) test(`real Client drag ${success ? 'waits f
   assert.equal(sample.locked, false, 'Neither path adds an extra timer to unlock input');
 });
 
+test('BANG spectator countdown uses receipt time, warns at ten and follows new game frames', async t => {
+  const { container, root, settle } = await host(t);
+  const room = { ...demoRoom, you: 'spectator' };
+  const source = demoGame.view;
+  const table = source.perspective === 'player' ? source.view.table : source.view;
+  const view = { perspective: 'spectator', view: table } as const;
+  const initial = receiveGameState(initialGameState, {
+    v: PROTOCOL_VERSION, type: 'joined', voice_enabled: false, room_code: room.code, token: 'test', room,
+    game: { seq: 17, seats: demoGame.seats, view: { game: 'bang', payload: view }, clock_ms: 12_000 },
+  });
+  let receive!: (message: ServerMessage) => void;
+  function Harness() {
+    const [sync, setSync] = useState(initial);
+    const consume = useCallback((through: number) => setSync(current => consumeFrames(current, through)), []);
+    receive = message => {
+      const receivedAt = performance.now();
+      setSync(current => receiveGameState(current, message, receivedAt));
+    };
+    return createElement(ClientBoard, { room, sync, consume, pending: false, disabled: false, requestVersion: 0, actionError: null, actionErrorCode: null, fxEnabled: false, roomMenu: null, sendAction() {}, endGame() {}, leaveRoom() {}, hostSkip() {} });
+  }
+  const timer = () => container.querySelector('.turn-banner-slot [role="timer"]');
+  const warning = () => container.querySelector('.turn-banner-slot .sr-only[aria-live="polite"]')?.textContent;
+  const tick = async (ms: number) => act(() => t.mock.timers.tick(ms));
+  await tick(1000);
+  await act(async () => root.render(createElement(Harness)));
+  await settle();
+  assert.match(container.querySelector('.turn-banner')!.textContent!, /^Hân đang/);
+  assert.equal(timer()?.textContent, '11 giây');
+  assert.equal(timer()?.closest('[aria-live]'), null);
+  assert.equal(warning(), '');
+  await tick(500);
+  assert.equal(timer()?.textContent, '10 giây');
+  assert.ok(timer()?.classList.contains('is-urgent'));
+  assert.equal(warning(), 'Còn 10 giây để hành động.');
+  await tick(1000);
+  assert.equal(timer()?.textContent, '9 giây');
+  assert.equal(warning(), '');
+  await tick(9000);
+  assert.equal(timer()?.textContent, '0 giây');
+  await tick(1000);
+  assert.equal(timer()?.textContent, '0 giây');
+
+  const update: Extract<ServerMessage, { type: 'game_update' }> = { v: PROTOCOL_VERSION, type: 'game_update', seq: 18, clock_ms: 30_000, update: { game: 'bang', view, events: [] } };
+  await act(() => receive(update));
+  await settle();
+  assert.equal(timer()?.textContent, '30 giây');
+  assert.equal(timer()?.classList.contains('is-urgent'), false);
+  await tick(2000);
+  assert.equal(timer()?.textContent, '28 giây');
+  await act(() => receive({ ...update, seq: 19 }));
+  await settle();
+  assert.equal(timer()?.textContent, '30 giây');
+  await act(() => receive({ ...update, seq: 20, clock_ms: undefined }));
+  await settle();
+  assert.equal(timer(), null);
+  await act(() => receive({ ...update, seq: 21 }));
+  await settle();
+  assert.equal(timer()?.textContent, '30 giây');
+  assert.ok(table.waiting);
+  const nextTable = { ...table, waiting: { ...table.waiting, player: 1 } };
+  await act(() => receive({ ...update, seq: 22, clock_ms: 15_000, update: { game: 'bang', events: [], view: { ...view, view: nextTable } } }));
+  await tick(0);
+  assert.deepEqual([
+    container.querySelector('.turn-banner')?.textContent,
+    timer()?.textContent,
+  ], ['Minh đang phản ứng', '15 giây']);
+  await act(() => receive({ ...update, type: 'game_over', seq: 23, clock_ms: 0, update: { game: 'bang', events: [], view: { ...view, view: { ...table, waiting: null, winner: 'outlaws' } } } }));
+  await settle();
+  assert.equal(timer(), null);
+  assert.equal(warning(), '');
+});
+
 test('BANG member list rotates from the viewer seat, keeping offline members and removing departed ones', async t => {
   const width = Object.getOwnPropertyDescriptor(window, 'innerWidth'), height = Object.getOwnPropertyDescriptor(window, 'innerHeight');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });

@@ -401,7 +401,13 @@ impl Room {
             .members
             .iter()
             .find(|member| member.view.id == game.seats()[seat].member_id)?;
-        Some(member.offline_since?.max(game.waiting_since()) + self.config.offline_timeout)
+        let offline = member
+            .offline_since
+            .map(|since| since.max(game.waiting_since()) + self.config.offline_timeout);
+        [offline, game.action_deadline()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn drive_game(&mut self, now: Instant) {
@@ -615,18 +621,19 @@ impl Room {
                                 self.config.game_seed,
                                 now,
                             )?;
-                            self.game = Some(game);
                             self.phase = Phase::Playing;
                             for member in &self.members {
                                 if let Some(peer) = &member.connection {
                                     peer.send(ServerMessage::GameStarted {
                                         v: PROTOCOL_VERSION,
                                         seq: 0,
-                                        seats: self.game.as_ref().unwrap().seats().to_vec(),
-                                        view: self.game.as_ref().unwrap().view(&member.view.id),
+                                        seats: game.seats().to_vec(),
+                                        view: game.view(&member.view.id),
+                                        clock_ms: game.clock_ms(),
                                     });
                                 }
                             }
+                            self.game = Some(game);
                             self.broadcast_game();
                         } else {
                             if self.phase != Phase::Playing {

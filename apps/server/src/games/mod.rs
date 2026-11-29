@@ -29,6 +29,21 @@ pub(crate) trait GameSession: Send {
     fn seats(&self) -> &[GameSeat];
     /// Reset only when the awaited decision changes, including a new frame for the same seat.
     fn waiting_since(&self) -> Instant;
+    /// When the awaited seat runs out of time and the default step is applied; None means
+    /// the game sets no limit. Independent of the offline timeout.
+    fn action_deadline(&self) -> Option<Instant> {
+        None
+    }
+    /// Remaining milliseconds for the wire. A finished timed game reports zero.
+    fn clock_ms(&self) -> Option<u32> {
+        self.action_deadline().map(|deadline| {
+            if self.is_over() {
+                return 0;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX)
+        })
+    }
     fn is_over(&self) -> bool;
     fn view(&self, member: &str) -> GameView;
     fn snapshot(&mut self, member: &str) -> GameSnapshot {
@@ -36,6 +51,7 @@ pub(crate) trait GameSession: Send {
             seq: self.seq(),
             seats: self.seats().to_vec(),
             view: self.view(member),
+            clock_ms: self.clock_ms(),
         }
     }
     // Before the first action this renders the setup batch at seq=0; returns None when nothing

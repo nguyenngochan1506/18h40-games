@@ -5,7 +5,7 @@ pub mod werewolf;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -132,22 +132,32 @@ pub enum ClientMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum ServerMessage {
     GameStarted {
         v: u32,
         seq: u32,
         seats: Vec<GameSeat>,
         view: GameView,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        clock_ms: Option<u32>,
     },
     GameUpdate {
         v: u32,
         seq: u32,
         update: GameDelta,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        clock_ms: Option<u32>,
     },
     GameOver {
         v: u32,
         seq: u32,
         update: GameDelta,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        clock_ms: Option<u32>,
     },
     Joined {
         v: u32,
@@ -233,6 +243,10 @@ pub struct GameSnapshot {
     pub seq: u32,
     pub seats: Vec<GameSeat>,
     pub view: GameView,
+    /// Time remaining on the action clock when sent, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub clock_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -523,6 +537,7 @@ mod tests {
                 seq: 0,
                 seats: seats.clone(),
                 view: GameView::Bang(player.clone()),
+                clock_ms: Some(30_000),
             },
             ServerMessage::GameUpdate {
                 v: PROTOCOL_VERSION,
@@ -531,6 +546,7 @@ mod tests {
                     events: hidden.clone(),
                     view: public.clone(),
                 },
+                clock_ms: Some(30_000),
             },
             ServerMessage::GameOver {
                 v: PROTOCOL_VERSION,
@@ -539,9 +555,11 @@ mod tests {
                     events: hidden,
                     view: public,
                 },
+                clock_ms: Some(30_000),
             },
         ] {
             let value = serde_json::to_value(&message).unwrap();
+            assert_eq!(value["clock_ms"], 30_000);
             assert_eq!(
                 serde_json::from_value::<ServerMessage>(value.clone()).unwrap(),
                 message
@@ -549,6 +567,12 @@ mod tests {
             for field in value.as_object().unwrap().keys() {
                 let mut missing = value.clone();
                 missing.as_object_mut().unwrap().remove(field);
+                if field == "clock_ms" {
+                    let without_clock =
+                        serde_json::from_value::<ServerMessage>(missing.clone()).unwrap();
+                    assert_eq!(serde_json::to_value(without_clock).unwrap(), missing);
+                    continue;
+                }
                 assert!(
                     serde_json::from_value::<ServerMessage>(missing).is_err(),
                     "Missing {field} must fail"
@@ -577,7 +601,27 @@ mod tests {
             missing.as_object_mut().unwrap().remove("v");
             assert!(serde_json::from_value::<ClientMessage>(missing).is_err());
         }
-        let joined = ServerMessage::Joined { v: PROTOCOL_VERSION, room_code: "ABCDE".into(), token: "secret".into(), game: Some(GameSnapshot { seq: 2, seats, view: GameView::Bang(player) }), voice_enabled: false, room: serde_json::from_value(json!({"code":"ABCDE","game":"bang","settings":GameSettings::Bang(::bang::GameConfig::default()),"phase":"playing","host":"1","you":"1","min_players":4,"max_players":7,"members":[]})).unwrap() };
+        let joined = ServerMessage::Joined {
+            v: PROTOCOL_VERSION,
+            room_code: "ABCDE".into(),
+            token: "secret".into(),
+            game: Some(GameSnapshot {
+                seq: 2,
+                seats,
+                view: GameView::Bang(player),
+                clock_ms: Some(12_345),
+            }),
+            voice_enabled: false,
+            room: serde_json::from_value(json!({"code":"ABCDE","game":"bang","settings":GameSettings::Bang(::bang::GameConfig::default()),"phase":"playing","host":"1","you":"1","min_players":4,"max_players":7,"members":[]})).unwrap(),
+        };
+        let mut without_clock = serde_json::to_value(&joined).unwrap();
+        assert_eq!(without_clock["game"]["clock_ms"], 12_345);
+        without_clock["game"]
+            .as_object_mut()
+            .unwrap()
+            .remove("clock_ms");
+        let decoded = serde_json::from_value::<ServerMessage>(without_clock.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), without_clock);
         for field in ["seq", "seats", "view"] {
             let mut value = serde_json::to_value(&joined).unwrap();
             value["game"].as_object_mut().unwrap().remove(field);

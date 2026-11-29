@@ -58,7 +58,15 @@ pub struct GameConfig {
     /// Enabled expansions; empty (the default, also when absent) is the plain base game.
     #[serde(default)]
     pub expansions: BTreeSet<Expansion>,
+    /// Seconds a seat may take per action before the server plays the default one; `None`
+    /// (the default, also when absent) is unlimited. The engine itself ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub action_limit_secs: Option<u32>,
 }
+
+/// Choices the room settings accept for `GameConfig::action_limit_secs`.
+pub const ACTION_LIMITS_SECS: [u32; 5] = [15, 30, 45, 60, 90];
 
 impl Default for GameConfig {
     fn default() -> Self {
@@ -66,6 +74,7 @@ impl Default for GameConfig {
             mode: GameMode::Classic,
             roles: RoleCounts::standard(4),
             expansions: BTreeSet::new(),
+            action_limit_secs: None,
         }
     }
 }
@@ -78,6 +87,11 @@ impl GameConfig {
     /// Limit until interactions between expansions are reviewed: at most one expansion.
     pub fn expansions_valid(&self) -> bool {
         self.expansions.len() <= 1
+    }
+
+    pub fn action_limit_valid(&self) -> bool {
+        self.action_limit_secs
+            .is_none_or(|secs| ACTION_LIMITS_SECS.contains(&secs))
     }
 
     pub fn max_players(&self) -> usize {

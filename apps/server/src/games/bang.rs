@@ -7,6 +7,7 @@ use protocol::{
 };
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
+use std::time::Duration;
 use tokio::time::Instant;
 
 pub(super) struct Module;
@@ -35,6 +36,7 @@ impl GameModule for Module {
         let max = settings.max_players();
         if !settings.expansions_valid()
             || players > max
+            || !settings.action_limit_valid()
             || !settings.roles.valid_within(players.max(4), max)
             || (players < 4 && settings.roles != RoleCounts::standard(4))
         {
@@ -71,6 +73,9 @@ struct Session {
     rng: ChaCha8Rng,
     decision: Option<Decision>,
     waiting_since: Instant,
+    /// Restarts after every successful step; `limit` is the room's per-action allowance.
+    clock_since: Instant,
+    limit: Option<Duration>,
     events: Vec<Event>,
 }
 
@@ -88,6 +93,9 @@ impl Session {
             getrandom::fill(&mut seed).map_err(|_| ErrorCode::ServerBusy)?;
             ChaCha8Rng::from_seed(seed)
         };
+        let limit = settings
+            .action_limit_secs
+            .map(|secs| Duration::from_secs(secs.into()));
         let (state, events) = ::bang::setup(seats.len(), settings, &mut rng)
             .map_err(|_| ErrorCode::InvalidSettings)?;
         let decision = state.decision();
@@ -98,6 +106,8 @@ impl Session {
             rng,
             decision,
             waiting_since: now,
+            clock_since: now,
+            limit,
             events,
         })
     }
@@ -130,6 +140,7 @@ impl Session {
             .map_err(|_| ErrorCode::IllegalAction)?;
         self.events = events;
         self.seq += 1;
+        self.clock_since = now;
         let decision = self.state.decision();
         if decision != self.decision {
             self.waiting_since = now;
@@ -152,6 +163,10 @@ impl GameSession for Session {
         self.waiting_since
     }
 
+    fn action_deadline(&self) -> Option<Instant> {
+        self.limit.map(|limit| self.clock_since + limit)
+    }
+
     fn is_over(&self) -> bool {
         self.state.winner.is_some()
     }
@@ -165,17 +180,20 @@ impl GameSession for Session {
             events: BangEvents::for_recipient(&self.events, self.recipient(member)),
             view: self.bang_view(member),
         };
+        let clock_ms = self.clock_ms();
         Some(if self.is_over() {
             ServerMessage::GameOver {
                 v: PROTOCOL_VERSION,
                 seq: self.seq,
                 update,
+                clock_ms,
             }
         } else {
             ServerMessage::GameUpdate {
                 v: PROTOCOL_VERSION,
                 seq: self.seq,
                 update,
+                clock_ms,
             }
         })
     }

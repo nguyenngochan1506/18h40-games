@@ -6,6 +6,7 @@ import GameDeal from './GameDeal';
 import GameTooltip from './GameTooltip';
 import { tableShortcut } from './tablePolish';
 import { turnBanner } from './turnBanner';
+import ActionClock from './ActionClock';
 import { DecodedImage } from '../../shared/SaloonScene';
 import MemberList from '../../shared/MemberList';
 import type { MemberVoice } from '../../shared/MemberList';
@@ -322,7 +323,18 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
     <div ref={sceneRef} className="board-scene" style={stage ? { left: stage.left, top: stage.top, width: stage.width, height: stage.height, '--scene-width': `${stage.width}px`, '--scene-height': `${stage.height}px`, '--scene-left': `${stage.left}px`, '--scene-top': `${stage.top}px` } as CSSProperties : undefined}>
     {stage ? <><DecodedImage className="scene-backdrop" src={landscapeScenes[table.players.length as keyof typeof landscapeScenes]} /><div className="scene-light" aria-hidden="true" /></> : <div className="saloon-scene" aria-hidden="true"><img className="saloon-room" src={sceneFiles.background} alt="" decoding="async" /><div className="saloon-vignette" /></div>}
     <header className="board-heading"><p className="game-eyebrow">Phòng {room.code} · {table.players.length} người</p><h2 data-scene-title tabIndex={-1}>BANG!</h2><span className="view-label">{you === null ? 'Góc nhìn khán giả' : 'Miền Tây chờ bạn'}</span></header>
-    {(() => { const banner = turnBanner(table, new Map(game.seats.map(seat => [seat.player_id, seat.nickname])), viewer ?? null); return <div className="turn-banner-slot" role="status" aria-live="polite"><AnimatePresence mode="wait" initial={false}>{banner && <m.div key={banner.key} className={`turn-banner${banner.own ? ' is-own' : ''}`} data-ui-motion="turn-banner" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: .18 }}>{banner.text}</m.div>}</AnimatePresence></div>; })()}
+    {(() => {
+      const banner = turnBanner(table, new Map(game.seats.map(seat => [seat.player_id, seat.nickname])), viewer ?? null);
+      const deadline = banner ? game.clockDeadline : undefined;
+      const timed = deadline !== undefined;
+      const turnText = banner && <m.div key={banner.key} className={`turn-banner${banner.own ? ' is-own' : ''}`} data-ui-motion="turn-banner" initial={timed ? false : { opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: .18 }}>{banner.text}</m.div>;
+      return <div className={`turn-banner-slot${timed ? ' has-clock' : ''}`}>
+        <div className="turn-banner-text" role="status" aria-live="polite">
+          {timed ? turnText : <AnimatePresence mode="wait" initial={false}>{turnText}</AnimatePresence>}
+        </div>
+        <ActionClock deadline={deadline} />
+      </div>;
+    })()}
     <div className="table-side">
       {own && <aside className="player-hud" aria-label="Thông tin của bạn"><div className="hud-gun"><Icon name="gun" /><span>{guns?.length ? guns.map(gun => cards[gun!.kind].name).join(' + ') : 'Colt .45'}<strong>Tầm bắn: {own.weapon_range}</strong></span></div><div className="hud-health"><span>Máu</span><Bullets player={own} /></div><div className="hud-distance" title={distanceEffects || 'Không có hiệu chỉnh'}><Icon name="horse" /><span>{distanceEffects || 'Không có hiệu chỉnh'}</span></div>{ownJail !== undefined && <p className="hud-jail" role="status" aria-label={jailTurnsLabel(own, ownJail) ?? 'Bị Jail'}>Bị Jail{own.jail_turns_left != null ? ` · ${own.jail_turns_left} lượt` : ''}</p>}</aside>}
       {stage && <div className="table-members" role="region" aria-label="Thành viên trong phòng" tabIndex={0}>
