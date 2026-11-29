@@ -1,6 +1,12 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BangCameraLook {
+    pub yaw: i16,
+    pub pitch: i16,
+}
+
 /// Wire snapshots have no variant accepting a raw GameState.
 ///
 /// ```compile_fail
