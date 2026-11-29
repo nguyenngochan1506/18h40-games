@@ -13,13 +13,17 @@ import { bindSceneTarget } from './ProjectTargets';
 import type { SceneModels } from './ProjectTargets';
 import type { SceneCue } from './sceneFx';
 
-type HandScene = { layer: RefObject<HTMLDivElement | null>; models: SceneModels; reduced: boolean };
+type HandScene = { layer: RefObject<HTMLDivElement | null>; models: SceneModels; reduced: boolean; origin: { x: number; z: number } };
 
 function frustumHeight(camera: PerspectiveCamera) {
   return 2 * Math.tan(camera.fov * Math.PI / 360) * handDistance;
 }
 
-function HeldCard({ id, file, index, count, arriving, layer, models, reduced }: HandScene & { id: CardId; file: string; index: number; count: number; arriving: boolean }) {
+function compactHand(camera: PerspectiveCamera, origin: HandScene['origin']) {
+  return MathUtils.clamp((Math.hypot(camera.position.x - origin.x, camera.position.z - origin.z) - .08) / .72, 0, 1);
+}
+
+function HeldCard({ id, file, index, count, arriving, layer, models, reduced, origin }: HandScene & { id: CardId; file: string; index: number; count: number; arriving: boolean }) {
   const node = useRef<Group>(null);
   const frame = useRef<MeshBasicMaterial>(null);
   const placed = useRef(false);
@@ -32,7 +36,7 @@ function HeldCard({ id, file, index, count, arriving, layer, models, reduced }: 
     const picked = button?.classList.contains('is-picked');
     const hovered = button?.hasAttribute('data-scene-hover');
     card.visible = !!button && !arriving && !button.matches('.card-dragging,.card-returning,.card-flight-source');
-    const pose = handCardPose(index, count, frustumHeight(camera), camera.aspect, picked ? 'picked' : hovered ? 'hover' : 'none');
+    const pose = handCardPose(index, count, frustumHeight(camera), camera.aspect, picked ? 'picked' : hovered ? 'hover' : 'none', compactHand(camera, origin));
     const ease = (value: number, target: number) => {
       if (reduced || !placed.current || Math.abs(value - target) < .001) return target;
       invalidate();
@@ -62,7 +66,7 @@ export default function CameraHand({ hand, cues, jailed, ...scene }: HandScene &
     // Keep flight anchors above the table at low camera heights without changing the fan's screen size.
     const aboveTable = (camera.position.y - tableHeight - .12) / 1.35;
     rig.current.scale.setScalar(jailed ? .18 : Math.min(1, aboveTable));
-    const pose = handCardPose(0, 1, frustumHeight(camera), camera.aspect);
+    const pose = handCardPose(0, 1, frustumHeight(camera), camera.aspect, 'none', compactHand(camera, scene.origin));
     anchor.current.position.set(pose.x, pose.y, pose.z);
     anchor.current.scale.setScalar(pose.scale);
   }, -1);

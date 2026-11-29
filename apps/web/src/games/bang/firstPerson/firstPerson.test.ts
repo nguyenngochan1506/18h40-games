@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GameSettings } from '../../../generated/protocol.ts';
-import { canRotatePointer, centeredLook, followTurnYaw, leanedCameraPosition, playerCameraPosition, playerFov, quantizeCameraLook, readCameraLook, readCameraSpeed, rotateLook, seatRadius, standeeBaseHeight, standeeLook, tableHeight, tableRadius, tableSeats } from './camera.ts';
+import { canRotatePointer, centeredLook, clampCameraOffset, followTurnYaw, moveLook, movedCameraPosition, playerCameraPosition, playerFov, quantizeCameraLook, readCameraLook, readCameraSpeed, rotateLook, seatRadius, standeeBaseHeight, standeeLook, tableHeight, tableRadius, tableSeats } from './camera.ts';
 import { FX_BUDGET, FX_CONCURRENT } from '../fx/fx.ts';
 import type { FxBatch } from '../fx/fx.ts';
 import { anchorPosition, canPlaySceneFx, cueTarget, equipmentRadius, pileOffset, planOpeningDeal, planSceneFx } from './sceneFx.ts';
@@ -38,10 +38,10 @@ test('first-person drag starts with the right mouse button or one primary touch 
 });
 
 test('first-person camera keeps yaw and pitch within their limits', () => {
-  assert.deepEqual(rotateLook(centeredLook, 8, -7), { yaw: 8, pitch: -27, lean: 0 });
-  assert.deepEqual(rotateLook(centeredLook, -999, -999), { yaw: -100, pitch: -85, lean: 0 });
-  assert.deepEqual(rotateLook(centeredLook, 999, 999), { yaw: 100, pitch: 8, lean: 0 });
-  assert.deepEqual(rotateLook({ yaw: 100, pitch: -85, lean: .6 }, -6, 5), { yaw: 94, pitch: -80, lean: .6 });
+  assert.deepEqual(rotateLook(centeredLook, 8, -7), { yaw: 8, pitch: -27, dx: 0, dz: 0 });
+  assert.deepEqual(rotateLook(centeredLook, -999, -999), { yaw: -100, pitch: -85, dx: 0, dz: 0 });
+  assert.deepEqual(rotateLook(centeredLook, 999, 999), { yaw: 100, pitch: 8, dx: 0, dz: 0 });
+  assert.deepEqual(rotateLook({ yaw: 100, pitch: -85, dx: .6, dz: -2 }, -6, 5), { yaw: 94, pitch: -80, dx: .6, dz: -2 });
   assert.deepEqual(playerCameraPosition(tableSeats(4)[0], 4), { x: 0, y: 2.4, z: 3.95 });
   assert.ok(Math.abs(playerCameraPosition(tableSeats(8)[0], 8).z - 4.3) < 1e-9);
 });
@@ -54,57 +54,82 @@ test('stored camera speed falls back safely and matches the range control', () =
   assert.equal(readCameraSpeed('12'), 2);
 });
 
-test('camera presence quantizes yaw, pitch and lean and rejects invalid wire values', () => {
-  assert.deepEqual(quantizeCameraLook({ yaw: NaN, pitch: NaN, lean: NaN }), centeredLook);
-  assert.deepEqual(quantizeCameraLook({ yaw: 19, pitch: -17, lean: .36 }), { yaw: 20, pitch: -15, lean: 4 });
-  assert.deepEqual(quantizeCameraLook({ yaw: 107, pitch: 8, lean: 5 }), { yaw: 100, pitch: 5, lean: 10 });
-  assert.deepEqual(quantizeCameraLook({ yaw: -101, pitch: -90, lean: -1 }), { yaw: -100, pitch: -85, lean: 0 });
-  assert.deepEqual(readCameraLook({ game: 'bang', payload: { ...centeredLook, lean: 4 } }), { ...centeredLook, lean: .4 });
+test('camera presence quantizes the look and seat-relative movement and rejects invalid wire values', () => {
+  assert.deepEqual(quantizeCameraLook({ yaw: NaN, pitch: NaN, dx: NaN, dz: NaN }), centeredLook);
+  assert.deepEqual(quantizeCameraLook({ yaw: 19, pitch: -17, dx: .36, dz: -2.68 }), { yaw: 20, pitch: -15, dx: 4, dz: -27 });
+  assert.deepEqual(quantizeCameraLook({ yaw: 107, pitch: 8, dx: 5, dz: -30 }), { yaw: 100, pitch: 5, dx: 22, dz: -65 });
+  assert.deepEqual(quantizeCameraLook({ yaw: -101, pitch: -90, dx: -8, dz: 1 }), { yaw: -100, pitch: -85, dx: -22, dz: 0 });
+  assert.deepEqual(readCameraLook({ game: 'bang', payload: { ...centeredLook, dx: 4, dz: -27 } }), { ...centeredLook, dx: .4, dz: -2.7 });
   for (const payload of [
-    { ...centeredLook, pitch: 10 }, { ...centeredLook, yaw: 6 }, { ...centeredLook, pitch: -31 },
-    { ...centeredLook, yaw: 105 }, { ...centeredLook, lean: -1 }, { ...centeredLook, lean: 11 }, { ...centeredLook, lean: .4 }, null,
-  ]) {
-    assert.equal(readCameraLook({ game: 'bang', payload }), undefined);
+    { ...centeredLook, pitch: 10 }, { ...centeredLook, yaw: 6 }, { ...centeredLook, pitch: -31 }, { ...centeredLook, yaw: 105 },
+    { ...centeredLook, dx: -23 }, { ...centeredLook, dx: 23 }, { ...centeredLook, dx: .4 },
+    { ...centeredLook, dz: 1 }, { ...centeredLook, dz: -66 }, { ...centeredLook, dz: -.4 }, null,
+  ]) assert.equal(readCameraLook({ game: 'bang', payload }), undefined);
+});
+
+test('turning in place preserves the camera and standee position and movement follows the new yaw', () => {
+  const origin = playerCameraPosition({ angle: 0 }, 4);
+  const forward = moveLook(centeredLook, 3, 0, 4);
+  const turned = rotateLook(forward, 90, -15);
+  const moveRight = moveLook(turned, 0, .6, 4);
+  assert.deepEqual(forward, { ...centeredLook, dz: -3 });
+  assert.deepEqual(movedCameraPosition(origin, 0, turned), movedCameraPosition(origin, 0, forward));
+  const { x, y, z, yaw } = standeeLook(turned, 4);
+  const standee = standeeLook(forward, 4);
+  assert.deepEqual({ x, y, z }, { x: standee.x, y: standee.y, z: standee.z });
+  assert.notEqual(yaw, standee.yaw);
+  assert.deepEqual(moveLook(turned, .6, 0, 4), { ...turned, dx: .6 });
+  assert.deepEqual(moveLook(turned, -.6, 0, 4), { ...turned, dx: -.6 });
+  assert.deepEqual(moveRight, { ...turned, dz: -2.4 });
+  assert.deepEqual(moveLook(turned, 0, -.6, 4), { ...turned, dz: -3.6 });
+
+  const back = moveLook(moveLook(centeredLook, .62, 0, 4), -.62, 0, 4);
+  assert.deepEqual(back, centeredLook);
+  assert.deepEqual(moveLook(moveLook(centeredLook, 0, -.62, 4), 0, .62, 4), centeredLook);
+  assert.deepEqual(movedCameraPosition(origin, 0, centeredLook), origin);
+});
+
+test('free movement reaches the far edge and sides and stays in front of the seat', () => {
+  const radius = tableRadius - .9;
+  for (const count of [4, 6, 8]) {
+    const origin = playerCameraPosition({ angle: 0 }, count);
+    const far = moveLook(centeredLook, 20, 0, count);
+    assert.ok(Math.abs(origin.z + far.dz + radius) < 1e-9);
+    for (const side of [-1, 1]) {
+      const atCenter = moveLook(centeredLook, origin.z, 0, count);
+      const lateral = movedCameraPosition(origin, 0, moveLook(atCenter, 0, side * 20, count));
+      assert.ok(Math.abs(lateral.x - side * radius) < 1e-9);
+    }
+    const boundary = moveLook(far, 2, 1, count);
+    const moved = movedCameraPosition(origin, 0, boundary);
+    assert.ok(Math.abs(Math.hypot(moved.x, moved.z) - radius) < 1e-9 && moved.x > 0);
+    assert.deepEqual(clampCameraOffset({ dx: 0, dz: 10 }, count), { dx: 0, dz: 0 });
+    assert.deepEqual(moveLook(centeredLook, 0, .6, count), { ...centeredLook, dx: .6 });
+    const rotatedSeat = tableSeats(4)[1];
+    const rotatedCamera = movedCameraPosition(playerCameraPosition(rotatedSeat, count), rotatedSeat.angle, far);
+    assert.ok(Math.abs(rotatedCamera.x + radius) < 1e-9 && Math.abs(rotatedCamera.z) < 1e-9);
   }
 });
 
-test('lean crosses the table toward the far edge and retains a short reach outside', () => {
-  for (const seatCount of [4, 6, 8]) for (const seat of tableSeats(seatCount)) {
-    const origin = playerCameraPosition(seat, seatCount);
-    assert.deepEqual(leanedCameraPosition(origin, seat.angle, 0, 0), origin);
-    for (const yaw of [-35, -20, 0, 20, 35]) {
-      const heading = seat.angle - yaw * Math.PI / 180;
-      const far = leanedCameraPosition(origin, seat.angle, yaw, 1);
-      assert.ok(Math.abs(Math.hypot(far.x - .9 * Math.sin(heading), far.z - .9 * Math.cos(heading)) - tableRadius) < 1e-9);
-      assert.ok(Math.hypot(far.x - origin.x, far.z - origin.z) > 3);
-      for (const lean of [.1, .4, .6, 1]) {
-        assert.ok(leanedCameraPosition(origin, seat.angle, yaw, lean).y >= tableHeight + .6);
-      }
-    }
-    for (const yaw of [-100, -70, 70, 100]) {
-      const outside = leanedCameraPosition(origin, seat.angle, yaw, 1);
-      assert.ok(Math.abs(Math.hypot(outside.x - origin.x, outside.z - origin.z) - 1.5) < 1e-9);
-    }
-  }
-  const origin = playerCameraPosition({ angle: 0 }, 8);
-  const tangent = Math.asin(tableRadius / origin.z) * 180 / Math.PI;
-  const before = leanedCameraPosition(origin, 0, tangent - .00001, 1);
-  const after = leanedCameraPosition(origin, 0, tangent + .00001, 1);
-  assert.ok(Math.hypot(after.x - before.x, after.z - before.z) < .02);
-});
-
-test('standees reach the same far endpoint and clear the rim before crossing the tabletop', () => {
-  assert.deepEqual(standeeLook(centeredLook, 4), { yaw: 0, pitch: 0, x: 0, y: 0, z: 0 });
-  for (const seatCount of [4, 8]) for (const yaw of [-100, -35, 0, 35, 100]) {
-    const origin = playerCameraPosition({ angle: 0 }, seatCount);
-    const camera = leanedCameraPosition(origin, 0, yaw, 1);
-    const standee = standeeLook({ ...centeredLook, yaw, lean: 1 }, seatCount);
-    assert.ok(Math.hypot(standee.x - camera.x, seatRadius + standee.z - camera.z) < 1e-9);
-    assert.ok(standee.pitch < 0);
-    for (let step = 0; step <= 100; step++) {
-      const pose = standeeLook({ ...centeredLook, yaw, lean: step / 100 }, seatCount);
-      if (Math.hypot(pose.x, seatRadius + pose.z) <= tableRadius + .55) {
-        assert.ok(standeeBaseHeight + pose.y >= tableHeight + .04);
+test('camera rises gradually and the standee clears the table as it rises with the camera', () => {
+  const origin = playerCameraPosition({ angle: 0 }, 4);
+  const heights = [0, 1, 2, 3.5, 5].map(forward =>
+    movedCameraPosition(origin, 0, moveLook(centeredLook, forward, 0, 4)).y);
+  assert.equal(heights[0], 2.4);
+  assert.ok(heights[1] > heights[0] && heights[2] > heights[1] && heights[3] > heights[2]);
+  assert.deepEqual(heights.slice(3), [3, 3]);
+  for (const count of [4, 8]) {
+    const rest = playerCameraPosition({ angle: 0 }, count);
+    for (const side of [-1, 0, 1]) {
+      for (let step = 0; step <= 100; step++) {
+        const look = { ...centeredLook, ...clampCameraOffset({ dx: side * step / 50, dz: -step / 15 }, count) };
+        const standee = standeeLook(look, count);
+        const radius = Math.hypot(standee.x, seatRadius + standee.z);
+        if (radius <= tableRadius + .55) assert.ok(standeeBaseHeight + standee.y >= tableHeight + .04);
+        if (Math.hypot(look.dx, look.dz) >= 3.5) {
+          assert.ok(Math.abs(standee.y - .6) < 1e-9);
+          assert.ok(Math.abs(seatRadius + standee.z - rest.z - look.dz) < 1e-9);
+        }
       }
     }
   }
@@ -130,12 +155,12 @@ test('turn follow eases only toward another seat after four seconds without manu
   assert.equal(followTurnYaw(undefined, right, 0, idle), null);
 });
 
-test('turn follow preserves a slightly turned view while leaning and resumes when seated', () => {
+test('turn follow preserves a slightly turned view after moving and resumes when seated', () => {
   const [own, , opposite] = tableSeats(4);
   const idle = { allowed: true, now: 5000, lastManual: 1000, seatCount: 4 };
-  assert.equal(followTurnYaw(own, opposite, 6, { ...idle, lean: 1 }), null);
-  assert.equal(followTurnYaw(own, opposite, 6, { ...idle, lean: .1 }), null);
-  assert.equal(followTurnYaw(own, opposite, 6, { ...idle, lean: 0 }), 0);
+  assert.equal(followTurnYaw(own, opposite, 6, { ...idle, dz: -6 }), null);
+  assert.equal(followTurnYaw(own, opposite, 6, { ...idle, dx: .1 }), null);
+  assert.equal(followTurnYaw(own, opposite, 6, { ...idle, dx: 0, dz: 0 }), 0);
 });
 
 test('turn follow caps the step toward the true bearing at an eight-seat table', () => {

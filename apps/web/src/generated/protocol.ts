@@ -217,7 +217,7 @@ export type GameSettings = { "game": "bang", "payload": GameConfig } | { "game":
 
 export type GameAction = { "game": "bang", "payload": Action } | { "game": "uno", "payload": UnoAction } | { "game": "werewolf", "payload": WerewolfAction } | { "game": "cats", "payload": CatsAction };
 
-export type BangCameraLook = { yaw: number, pitch: number, lean: number, };
+export type BangCameraLook = { yaw: number, pitch: number, dx: number, dz: number, };
 
 export type GameTablePresence = { "game": "bang", "payload": BangCameraLook | null };
 

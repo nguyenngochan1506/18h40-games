@@ -6,7 +6,7 @@ import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import type { Action, CardId } from '../../../generated/protocol';
 import type { BangSnapshot as GameSnapshot } from '../types.ts';
 import type { ActionDraft } from '../actions';
-import { isAffect, playTargets } from '../actions';
+import { docTargets, isAffect, playTargets } from '../actions';
 import { dragDestination, dropAction, dropZoneAt, settleDrop } from './cardDrag';
 import type { DropRect, DropZone, Point } from './cardDrag';
 import { assetUrl, cardArt } from '../scene/assetMap';
@@ -16,13 +16,14 @@ import { nearestProjectedTarget } from '../firstPerson/projection';
 
 type Flight = { card: CardId; seq: number; from: DropRect; home: DropRect; to: Point; phase: 'pending' | 'rollback' | 'accepted'; requestVersion: number; previousError: string | null };
 export type CardDrag = { active: boolean; start: (home: DropRect) => void; move: (point: Point) => void; end: (point: Point, from: DropRect) => boolean };
-export function useCardDrag({ root, game, draft, locked, ready, requestVersion, error, desktop, projected = false, setDraft, send, clearDetail }: {
+export function useCardDrag({ root, game, draft, locked, ready, requestVersion, error, desktop, projected = false, cost, setDraft, send, clearDetail }: {
   root: RefObject<HTMLDivElement | null>; game: GameSnapshot; draft: ActionDraft; locked: boolean; ready: boolean; requestVersion: number; error: string | null; desktop: boolean; projected?: boolean;
+  cost?: { canDiscard: (card: CardId) => boolean; discard: (card: CardId, toggle: boolean) => ActionDraft; targetIds: number[] };
   setDraft: (draft: ActionDraft) => void; send: (action: Action) => void; clearDetail: () => void;
 }) {
   const portal = useGamePortal();
   const reduced = useReducedMotion();
-  const [dragging, setDragging] = useState<CardId | null>(null), [over, setOver] = useState<number | 'table' | null>(null), [flight, setFlight] = useState<Flight | null>(null);
+  const [dragging, setDragging] = useState<CardId | null>(null), [over, setOver] = useState<number | 'table' | 'discard' | null>(null), [flight, setFlight] = useState<Flight | null>(null);
   const current = useRef<{ card: CardId; seq: number; home: DropRect; zones: DropZone[] } | null>(null);
   useEffect(() => {
     if (!flight || flight.phase !== 'pending') return;
@@ -39,6 +40,15 @@ export function useCardDrag({ root, game, draft, locked, ready, requestVersion, 
   }, []);
   useEffect(() => { if (!desktop) setFlight(null); if (!desktop || locked || (current.current && current.current.seq !== game.seq)) { current.current = null; setDragging(null); setOver(null); } }, [desktop, locked, game.seq]);
   const findZone = (point: Point, drag: NonNullable<typeof current.current>) => {
+    if (cost && root.current) {
+      const discard = root.current.querySelector('[data-cost-discard]:not([data-offscreen])');
+      if (discard && dropZoneAt(point, [{ player: null, rect: discard.getBoundingClientRect() }])) return { player: null, rect: discard.getBoundingClientRect() };
+      const targets = [...root.current.querySelectorAll<HTMLElement>('[data-cost-target]:not([data-offscreen])')]
+        .filter(node => cost.targetIds.includes(Number(node.dataset.costTarget)));
+      const nearest = projected && nearestProjectedTarget(targets, point);
+      return dropZoneAt(point, targets.filter(node => !node.hasAttribute('data-scene-shape') || node === nearest)
+        .map(node => ({ player: Number(node.dataset.costTarget), rect: node.getBoundingClientRect() })));
+    }
     if (!projected || !root.current) return dropZoneAt(point, drag.zones);
     const panel = root.current.querySelector('.table-center.has-store');
     if (panel && dropZoneAt(point, [{ player: null, rect: panel.getBoundingClientRect() }])) return null;
@@ -64,7 +74,7 @@ export function useCardDrag({ root, game, draft, locked, ready, requestVersion, 
     active: dragging === card,
     start(home) {
       if (locked || !desktop || !root.current) return;
-      const destination = dragDestination(game, draft, card, locked);
+      const destination = cost ? cost.canDiscard(card) && 'discard' : dragDestination(game, draft, card, locked);
       if (!destination) return;
       const zones: DropZone[] = [];
       if (!projected && destination === 'player') {
@@ -86,10 +96,18 @@ export function useCardDrag({ root, game, draft, locked, ready, requestVersion, 
       else if (!projected) { const table = root.current.querySelector('.table-center'); if (table) zones.push({ player: null, rect: table.getBoundingClientRect() }); }
       setFlight(null); current.current = { card, seq: game.seq, home, zones }; setDragging(card); clearDetail();
     },
-    move(point) { const zone = current.current ? findZone(point, current.current) : null; setOver(zone ? zone.player ?? 'table' : null); },
+    move(point) { const zone = current.current ? findZone(point, current.current) : null; setOver(zone ? zone.player ?? (cost ? 'discard' : 'table') : null); },
     end(point, from) {
       const drag = current.current; current.current = null; setDragging(null); setOver(null);
       if (!drag || drag.card !== card || drag.seq !== game.seq) return false;
+      if (cost) {
+        const zone = findZone(point, drag);
+        if (!zone || !cost.canDiscard(card)) return false;
+        const next = cost.discard(card, false);
+        if (zone.player !== null && (next.discard.length !== 2 || !docTargets(game, next.discard).some(player => player.id === zone.player))) return false;
+        setDraft(zone.player === null ? next : { ...next, target: zone.player });
+        return true;
+      }
       const zone = findZone(point, drag), result = dropAction(game, draft, card, zone, locked);
       if (!result || !zone) return false;
       setDraft(result.draft); clearDetail();

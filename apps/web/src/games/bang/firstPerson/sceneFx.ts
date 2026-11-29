@@ -43,7 +43,7 @@ export function canPlaySceneFx(batch: FxBatch, seen: number | null, state: Param
 }
 
 export function planSceneFx(batch: FxBatch, ctx: FxContext, congested: boolean) {
-  const cues = eventsToFx(batch.events, { ...ctx, waiting: batch.waiting });
+  const cues = eventsToFx(batch.events.filter(event => event.type !== 'store_opened'), { ...ctx, waiting: batch.waiting });
   // Equip and Jail already emit a flight to the rack; the turn ring comes from the snapshot.
   return scheduleFx(cues.filter(cue => cue.kind !== 'turn' && !(
     (cue.kind === 'equip' || cue.kind === 'jail') &&

@@ -4,12 +4,15 @@ export const seatRadius = 3.7;
 export const spectatorFov = 56;
 export const cameraSpeedRange = { min: .5, max: 2, step: .25, initial: 1 };
 
-export const centeredLook = { yaw: 0, pitch: -20, lean: 0 };
+export const centeredLook = { yaw: 0, pitch: -20, dx: 0, dz: 0 };
 export const tableRadius = 3.08;
 export const tableHeight = .92;
 export const standeeBaseHeight = .58;
-const tableEndInset = .9;
-const outsideLeanDistance = 1.5;
+const walkRadius = tableRadius - .9;
+const seatHalfWidth = .65;
+const maxRise = .6;
+const riseDistance = 3.5;
+type CameraOffset = Pick<typeof centeredLook, 'dx' | 'dz'>;
 const standeeClearanceRadius = tableRadius + .56;
 const degrees = Math.PI / 180;
 const maxYaw = 100, minPitch = -85, maxPitch = 8;
@@ -41,59 +44,85 @@ export function quantizeCameraLook(look: typeof centeredLook): BangCameraLook {
   return {
     yaw: quantizeAngle(look.yaw, -maxYaw, maxYaw, centeredLook.yaw),
     pitch: quantizeAngle(look.pitch, minPitch, maxWirePitch, centeredLook.pitch),
-    lean: Math.round(clampLean(look.lean) * 10),
+    dx: clamp(Math.round(look.dx * 10) || 0, -22, 22),
+    dz: clamp(Math.round(look.dz * 10) || 0, -65, 0),
   };
 }
 
 export function readCameraLook(presence: GameTablePresence | undefined): typeof centeredLook | undefined {
   if (presence?.game !== 'bang' || !presence.payload) return;
-  const { yaw, pitch, lean } = presence.payload;
-  const look = { yaw, pitch, lean: lean / 10 };
+  const { yaw, pitch, dx, dz } = presence.payload;
+  const look = { yaw, pitch, dx: dx / 10, dz: dz / 10 };
   const quantized = quantizeCameraLook(look);
-  if (quantized.yaw === yaw && quantized.pitch === pitch && quantized.lean === lean) return look;
+  if (quantized.yaw === yaw && quantized.pitch === pitch && quantized.dx === dx && quantized.dz === dz) return look;
 }
 
-export function clampLean(lean: number) {
-  return Math.max(0, Math.min(1, lean)) || 0;
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
 }
 
-function leanOffset(x: number, z: number, heading: number, lean: number) {
-  const dx = -Math.sin(heading), dz = -Math.cos(heading);
-  const along = x * dx + z * dz;
-  const disc = along * along - (x * x + z * z - tableRadius * tableRadius);
-  const halfChord = along < 0 && disc > 0 ? Math.sqrt(disc) : 0;
-  const farInset = -along + halfChord - tableEndInset;
-  // Blend into the shorter outside reach so turning across a tangent does not jump.
-  const across = Math.min(1, halfChord / .25);
-  const distance = clampLean(lean) * (outsideLeanDistance + (farInset - outsideLeanDistance) * across);
-  return { x: dx * distance, z: dz * distance, distance };
+export function clampCameraOffset({ dx, dz }: CameraOffset, seatCount: number): CameraOffset {
+  const seat = playerCameraPosition({ angle: 0 }, seatCount).z;
+  const x = Math.abs(dx), z = seat + dz;
+  const length = Math.hypot(x, z);
+  if (length <= walkRadius) return { dx, dz };
+
+  // Join the table circle to the seat with tangent sides so movement can slide along the perimeter.
+  const seatSquared = seat * seat + seatHalfWidth * seatHalfWidth;
+  const tangentLength = Math.sqrt(seatSquared - walkRadius * walkRadius);
+  const tangentX = walkRadius * (walkRadius * seatHalfWidth + tangentLength * seat) / seatSquared;
+  const tangentZ = walkRadius * (walkRadius * seat - tangentLength * seatHalfWidth) / seatSquared;
+  const sideX = seatHalfWidth - tangentX, sideZ = seat - tangentZ;
+  if (z >= tangentZ && z <= seat && x <= tangentX + sideX * (z - tangentZ) / sideZ) return { dx, dz };
+
+  const t = clamp(((x - tangentX) * sideX + (z - tangentZ) * sideZ) / (sideX * sideX + sideZ * sideZ), 0, 1);
+  const candidates = [
+    { x: x * walkRadius / length, z: z * walkRadius / length },
+    { x: tangentX + t * sideX, z: tangentZ + t * sideZ },
+    { x: Math.min(x, seatHalfWidth), z: seat },
+  ];
+  const distance = (point: typeof candidates[number]) => Math.hypot(point.x - x, point.z - z);
+  const closest = candidates.reduce((best, point) => distance(point) < distance(best) ? point : best);
+  return { dx: Math.sign(dx) * closest.x || 0, dz: Math.min(0, closest.z - seat) };
 }
 
-export function leanedCameraPosition(origin: ReturnType<typeof playerCameraPosition>, angle: number, yaw: number, lean: number) {
-  const offset = leanOffset(origin.x, origin.z, angle - yaw * degrees, lean);
+export function moveLook(look: typeof centeredLook, forward: number, right: number, seatCount: number) {
+  const angle = look.yaw * degrees;
+  const sin = Math.sin(angle), cos = Math.cos(angle);
+  const dx = look.dx + sin * forward + cos * right;
+  const dz = look.dz - cos * forward + sin * right;
+  return { ...look, ...clampCameraOffset({ dx: Math.abs(dx) < 1e-9 ? 0 : dx, dz: Math.abs(dz) < 1e-9 ? 0 : dz }, seatCount) };
+}
+
+function cameraRise(distance: number) {
+  const progress = clamp(distance / riseDistance, 0, 1);
+  return maxRise * progress * progress * (3 - 2 * progress);
+}
+
+export function movedCameraPosition(origin: ReturnType<typeof playerCameraPosition>, angle: number, { dx, dz }: CameraOffset) {
   return {
-    x: origin.x + offset.x,
-    y: Math.max(tableHeight + .62, origin.y - offset.distance * .18),
-    z: origin.z + offset.z,
+    x: origin.x + dx * Math.cos(angle) + dz * Math.sin(angle),
+    y: origin.y + cameraRise(Math.hypot(dx, dz)),
+    z: origin.z - dx * Math.sin(angle) + dz * Math.cos(angle),
   };
 }
 
 export function standeeLook(look: typeof centeredLook, seatCount: number) {
-  const lean = clampLean(look.lean);
+  const { dx: x, dz } = clampCameraOffset(look, seatCount);
   const origin = playerCameraPosition({ angle: 0 }, seatCount);
-  const offset = leanOffset(origin.x, origin.z, -look.yaw * degrees, lean);
-  const x = offset.x;
-  const z = offset.z + (origin.z - seatRadius) * lean;
+  const distance = Math.hypot(x, dz);
+  const z = dz + (origin.z - seatRadius) * Math.min(1, distance);
   const radius = Math.hypot(x, seatRadius + z);
   // Lift the standee before the bottom of the tilted frame reaches the rim.
-  const lift = clampLean((seatRadius - radius) / (seatRadius - standeeClearanceRadius));
-  const pitch = look.pitch - centeredLook.pitch - lean * 12;
+  const clearance = (tableHeight + .05 - standeeBaseHeight) *
+    clamp((seatRadius - radius) / (seatRadius - standeeClearanceRadius), 0, 1);
+  const pitch = look.pitch - centeredLook.pitch - 12 * Math.min(1, distance / (origin.z + walkRadius));
   return {
-    yaw: Math.max(-60, Math.min(60, -look.yaw)) * degrees || 0,
-    pitch: Math.max(-20, Math.min(20, pitch)) * degrees || 0,
-    x: x || 0,
-    y: (tableHeight + .05 - standeeBaseHeight) * lift,
-    z: z || 0,
+    yaw: clamp(-look.yaw, -60, 60) * degrees || 0,
+    pitch: clamp(pitch, -20, 20) * degrees || 0,
+    x,
+    y: Math.max(clearance, cameraRise(distance)),
+    z,
   };
 }
 
@@ -126,9 +155,9 @@ export function followTurnYaw(
   seat: ReturnType<typeof tableSeats>[number] | undefined,
   target: ReturnType<typeof tableSeats>[number] | undefined,
   yaw: number,
-  { allowed, now, lastManual, seatCount, lean = 0 }: { allowed: boolean; now: number; lastManual: number; seatCount: number; lean?: number },
+  { allowed, now, lastManual, seatCount, dx = 0, dz = 0 }: { allowed: boolean; now: number; lastManual: number; seatCount: number; dx?: number; dz?: number },
 ) {
-  if (!allowed || lean > 0 || !seat || !target || seat.angle === target.angle || now - lastManual < 4000) return null;
+  if (!allowed || dx !== 0 || dz !== 0 || !seat || !target || seat.angle === target.angle || now - lastManual < 4000) return null;
   const camera = playerCameraPosition(seat, seatCount);
   const heading = Math.atan2(camera.x - target.x, camera.z - target.z);
   const offset = (seat.angle - heading) * 180 / Math.PI;
