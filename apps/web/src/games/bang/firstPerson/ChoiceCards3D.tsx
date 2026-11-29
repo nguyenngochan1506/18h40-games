@@ -6,7 +6,7 @@ import { MathUtils, Vector3 } from 'three';
 import type { Group, MeshBasicMaterial } from 'three';
 import { cardFace } from '../cardCatalog';
 import { backFiles, cardArt } from '../scene/assetMap';
-import PrintedFace from './PrintedFace';
+import PrintedFace, { cardSlabGeometry } from './PrintedFace';
 import { bindSceneTarget } from './ProjectTargets';
 import type { SceneModels } from './ProjectTargets';
 import type { SceneChoice } from './sceneChoices';
@@ -54,7 +54,7 @@ function ChoiceCard({ choice, index, pose, models, layer, labels, draw, reduced,
     border.current?.color.set(choice.picked ? '#ffdb7b' : hovered ? '#d39452' : '#6f4b2b');
   });
   return <group ref={el => { node.current = el; register(el); }} rotation={[-.12, 0, 0]} position={[pose.x, pose.y, -pose.row * .075]}>
-    <mesh><boxGeometry args={[pose.width, pose.height, depth]} /><meshBasicMaterial ref={border} color="#6f4b2b" /></mesh>
+    <mesh geometry={cardSlabGeometry(pose.width, pose.height, depth)}><meshBasicMaterial ref={border} color="#6f4b2b" /></mesh>
     <group position={[0, 0, depth / 2 + .001]}><PrintedFace file={file} width={pose.width - .034} height={pose.height - .034} /></group>
     <group rotation={[0, Math.PI, 0]}>
       <group position={[0, 0, depth / 2 + .001]}><PrintedFace file={backFiles.card} width={pose.width - .034} height={pose.height - .034} /></group>

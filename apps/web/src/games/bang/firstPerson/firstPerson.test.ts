@@ -246,10 +246,10 @@ test('overlapping equipment faces change their depth order across the overlap', 
 });
 
 test('3D quality uses the existing hardware and save-data thresholds', () => {
-  assert.deepEqual(sceneQuality({ cores: 8, memory: 8, saveData: false }), { shadows: true, maxDpr: 2, maxAnisotropy: 8, confetti: 18 });
-  assert.deepEqual(sceneQuality({}), { shadows: true, maxDpr: 2, maxAnisotropy: 8, confetti: 18 });
+  assert.deepEqual(sceneQuality({ cores: 8, memory: 8, saveData: false }), { shadows: true, shadowMap: [1024, 1024], maxDpr: 2, maxAnisotropy: 8, confetti: 18 });
+  assert.deepEqual(sceneQuality({}), { shadows: true, shadowMap: [1024, 1024], maxDpr: 2, maxAnisotropy: 8, confetti: 18 });
   for (const device of [{ cores: 4 }, { memory: 4 }, { saveData: true }]) {
-    assert.deepEqual(sceneQuality(device), { shadows: false, maxDpr: 1, maxAnisotropy: 2, confetti: 8 });
+    assert.deepEqual(sceneQuality(device), { shadows: false, shadowMap: [512, 512], maxDpr: 1, maxAnisotropy: 2, confetti: 8 });
   }
 });
 

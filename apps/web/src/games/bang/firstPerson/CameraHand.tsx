@@ -8,7 +8,7 @@ import { cardFace } from '../cardCatalog';
 import { tableHeight } from './camera';
 import { cardArt } from '../scene/assetMap';
 import { handCardDepth, handCardPose, handCardWidth, handDistance } from './handLayout';
-import PrintedFace from './PrintedFace';
+import PrintedFace, { cardSlabGeometry } from './PrintedFace';
 import { bindSceneTarget } from './ProjectTargets';
 import type { SceneModels } from './ProjectTargets';
 import type { SceneCue } from './sceneFx';
@@ -49,7 +49,7 @@ function HeldCard({ id, file, index, count, arriving, layer, models, reduced, or
     placed.current = true;
   }, -1);
   return <group ref={element => { node.current = element; register(element); }}>
-    <mesh><boxGeometry args={[handCardWidth, 1, handCardDepth]} /><meshBasicMaterial ref={frame} color="#6f4b2b" /></mesh>
+    <mesh geometry={cardSlabGeometry(handCardWidth, 1, handCardDepth)}><meshBasicMaterial ref={frame} color="#6f4b2b" /></mesh>
     <group position={[0, 0, handCardDepth / 2 + .001]}>
       <PrintedFace file={file} width={handCardWidth - .026} height={.974} />
     </group>

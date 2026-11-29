@@ -26,7 +26,7 @@ import DynamiteModel from './DynamiteModel';
 import CameraHand from './CameraHand';
 import ChoiceCards3D from './ChoiceCards3D';
 import type { SceneChoice } from './sceneChoices';
-import PrintedFace, { FaceAnisotropy } from './PrintedFace';
+import PrintedFace, { CardShadow, cardSlabGeometry, FaceAnisotropy } from './PrintedFace';
 import ProjectTargets, { bindSceneTarget } from './ProjectTargets';
 import type { SceneModels } from './ProjectTargets';
 import ProjectedTargetLayer from './ProjectedTargetLayer';
@@ -42,6 +42,8 @@ const arrowLook = {
   ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 5], ArrowDown: [0, -5],
 } as const;
 const keyboardMove = { w: [.1, 0], s: [-.1, 0], a: [0, -.1], d: [0, .1] } as const;
+// The room is a 4-sided cylinder, so each wall's centre sits at 8.3·cos45° ≈ 5.87 on the diagonals.
+const sconces = [[-3.95, -3.95], [3.95, -3.95], [-3.95, 3.95], [3.95, 3.95]] as const;
 const shadowSettings = { type: PCFShadowMap, autoUpdate: false, needsUpdate: true };
 const noSubscription = () => () => {};
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every(id => b.has(id));
@@ -175,6 +177,7 @@ function TableCard({ id, x = 0, y = 0, register }: { id: CardId | null; x?: numb
   const face = id === null ? undefined : cardFace(id);
   const file = id !== null && face ? cardArt(id, face.kind) : backFiles.card;
   return <group ref={register} position={[x, y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+    <CardShadow width={.39} height={.60} />
     <PrintedFace file={file} width={.39} height={.60} />
   </group>;
 }
@@ -244,7 +247,7 @@ function TableSeat({ player, nickname, seat, seatCount, own, turn, status, label
       <mesh castShadow position={[0, .75, .30]}><boxGeometry args={[.70, .56, .10]} /><meshStandardMaterial color="#683e28" roughness={.79} /></mesh>
       {!own && <group ref={pose}>
         <group ref={standee} position={[0, standeeBaseHeight, 0]} rotation={[0, 0, 0, 'YXZ']}>
-          <mesh ref={registerSeat} position={[0, .82, 0]} receiveShadow><boxGeometry args={[1.08, 1.64, standeeDepth]} /><meshStandardMaterial ref={frame} transparent roughness={.85} color={turn ? '#b7864b' : '#674329'} /></mesh>
+          <mesh ref={registerSeat} position={[0, .82, 0]} receiveShadow geometry={cardSlabGeometry(1.08, 1.64, standeeDepth)}><meshStandardMaterial ref={frame} transparent roughness={.85} color={turn ? '#b7864b' : '#674329'} /></mesh>
           <group position={[0, .82, -(standeeDepth / 2 + .003)]} rotation={[0, Math.PI, 0]}>
             <PrintedFace file={characterFiles[player.character]} width={1.00} height={1.55} material={face} />
           </group>
@@ -268,7 +271,7 @@ function TableSeat({ player, nickname, seat, seatCount, own, turn, status, label
       {!own && jailed && <JailCage />}
     </group>
     {handChoice && <group position={[0, tableHeight + .018, equipmentRadius - .64]}>
-      <mesh position={[0, .012, 0]}><boxGeometry args={[.39, .032, .6]} /><meshBasicMaterial color={handChoice.picked ? '#ffce73' : '#aa7647'} /></mesh>
+      <mesh position={[0, .012, 0]} rotation={[-Math.PI / 2, 0, 0]} geometry={cardSlabGeometry(.39, .60, .032)}><meshBasicMaterial color={handChoice.picked ? '#ffce73' : '#aa7647'} /></mesh>
       <TableCard id={null} y={.031} register={bindSceneTarget(models, `choice-${handChoice.key}`, .39, .60)} />
     </group>}
     {own && <group ref={registerSeat} position={[0, 1.25, 2.22]} />}
@@ -312,14 +315,21 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
       <group position={[0, 0, Math.hypot(cameraOrigin.x, cameraOrigin.z)]}><JailCage viewer /></group>
     </group>}
     <color attach="background" args={['#271914']} />
-    <fog attach="fog" args={['#271914', 10, 21]} />
-    <ambientLight color="#ffe6bd" intensity={1.45} />
-    <spotLight color="#ffd3a6" position={[0, 3.4, -.42]} intensity={38} angle={.98} penumbra={.52}
-      castShadow={quality.shadows} shadow-mapSize={[512, 512]} shadow-normalBias={.025} shadow-radius={2} />
+    <fog attach="fog" args={['#271914', 12, 24]} />
+    {/* Weak fill so the lamp pool reads; card faces are unlit and stay legible. */}
+    <ambientLight color="#ffe6bd" intensity={.5} />
+    <hemisphereLight args={['#ffd7a3', '#2a1710', 1.05]} />
+    <spotLight color="#ffd3a6" position={[0, 3.4, -.42]} intensity={52} angle={.98} penumbra={.6}
+      castShadow={quality.shadows} shadow-mapSize={quality.shadowMap} shadow-normalBias={.025} shadow-radius={3} />
+    {sconces.map(([x, z]) => <group key={`${x}:${z}`} position={[x, 2.5, z]} rotation={[0, Math.atan2(-x, -z), 0]}>
+      <pointLight color="#ffb070" position={[0, .1, .9]} intensity={7} distance={9} decay={1.6} />
+      <mesh position={[0, -.16, 0]}><boxGeometry args={[.08, .32, .06]} /><meshStandardMaterial color="#3a2418" /></mesh>
+      <mesh position={[0, .04, .1]}><sphereGeometry args={[.09, 12, 8]} /><meshBasicMaterial color="#ffd49a" /></mesh>
+    </group>)}
     <group position={[0, 3.66, -.42]} visible={!!own}>
       <mesh position={[0, .84, 0]}><cylinderGeometry args={[.018, .018, 1.64, 8]} /><meshStandardMaterial color="#2d2019" /></mesh>
       <mesh position={[0, .13, 0]}><cylinderGeometry args={[.16, .26, .12, 12]} /><meshStandardMaterial color="#715031" roughness={.58} /></mesh>
-      <mesh><cylinderGeometry args={[.11, .14, .26, 12]} /><meshBasicMaterial color="#ffc476" /></mesh>
+      <mesh><cylinderGeometry args={[.11, .14, .26, 12]} /><meshBasicMaterial color="#ffd9a0" toneMapped={false} /></mesh>
       <mesh position={[0, -.14, 0]}><cylinderGeometry args={[.17, .13, .075, 12]} /><meshStandardMaterial color="#715031" /></mesh>
     </group>
     <mesh position={[0, 3, 0]}>
@@ -358,11 +368,11 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
     <group position={[0, tableHeight, 0]} rotation={[0, own?.angle ?? 0, 0]}>
       <group position={[pileOffset, .045, 0]} rotation={[-Math.PI / 2, 0, 0]} ref={bindSceneTarget(models, 'discard-drop', .54, .71)} />
       {table.draw_count > 0 && <>
-        <mesh position={[-pileOffset, .04, 0]}><boxGeometry args={[.39, .08, .60]} /><meshStandardMaterial color="#cba97b" /></mesh>
+        <mesh castShadow position={[-pileOffset, .04, 0]} rotation={[-Math.PI / 2, 0, 0]} geometry={cardSlabGeometry(.39, .60, .08)}><meshStandardMaterial color="#cba97b" roughness={.9} /></mesh>
         <TableCard id={null} x={-pileOffset} y={.081} />
       </>}
       {table.discard_count > 0 && <>
-        <mesh position={[pileOffset, .017, 0]}><boxGeometry args={[.39, .034, .60]} /><meshStandardMaterial color="#a7845d" /></mesh>
+        <mesh castShadow position={[pileOffset, .017, 0]} rotation={[-Math.PI / 2, 0, 0]} geometry={cardSlabGeometry(.39, .60, .034)}><meshStandardMaterial color="#a7845d" roughness={.9} /></mesh>
         <TableCard id={table.discard_top} x={pileOffset} y={.035} register={bindSceneTarget(models, 'discard', .39, .60)} />
       </>}
       {!hasPool && <>
