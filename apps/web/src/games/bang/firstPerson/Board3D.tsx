@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ComponentProps, ReactNode, RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html, Hud } from '@react-three/drei';
@@ -31,6 +31,8 @@ import ProjectTargets, { bindSceneTarget } from './ProjectTargets';
 import type { SceneModels } from './ProjectTargets';
 import ProjectedTargetLayer from './ProjectedTargetLayer';
 import { sceneQuality } from './sceneQuality';
+import WallPhotos, { PhotoTargets, PhotoViewer } from './WallPhotos';
+import { availablePhotoFiles } from '../scene/assetMap';
 import './firstPerson.css';
 
 const degrees = Math.PI / 180;
@@ -338,6 +340,7 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
         <canvasTexture attach="map" args={[wood]} colorSpace={SRGBColorSpace} />
       </meshStandardMaterial>
     </mesh>
+    {availablePhotoFiles.length > 0 && <Suspense fallback={null}><WallPhotos models={models} /></Suspense>}
     <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
       <planeGeometry args={[40, 40]} /><meshStandardMaterial color="#39251d" />
     </mesh>
@@ -404,6 +407,8 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
   const targetLayer = useRef<HTMLDivElement>(null);
   const [models] = useState<SceneModels>(() => new Map());
   const [rendererReady, setRendererReady] = useState(false);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const closePhoto = useCallback(() => setPhoto(null), []);
   const [quality] = useState(() => {
     const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
     return sceneQuality({ cores: device.hardwareConcurrency, memory: device.deviceMemory, saveData: device.connection?.saveData });
@@ -539,8 +544,9 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
           <ProjectTargets layer={targetLayer} models={models} />
         </Canvas>
       </div>
-      <ProjectedTargetLayer ref={targetLayer}>{targets}</ProjectedTargetLayer>
+      <ProjectedTargetLayer ref={targetLayer}>{targets}<PhotoTargets onOpen={setPhoto} /></ProjectedTargetLayer>
     </div>
+    {photo && <PhotoViewer file={photo} onClose={closePhoto} />}
     {canLook && <button type="button" className="action secondary first-person-reset" onClick={() => {
       manualLook(centeredLook);
       surface.current?.focus({ preventScroll: true });

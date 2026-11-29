@@ -9,3 +9,6 @@ specs/games/*/research/
 .playwright-mcp/
 AGENTS.md
 CLAUDE.md
+
+# Personal photos on the 3D saloon walls; kept out of the public repo.
+assets/bang/photos/

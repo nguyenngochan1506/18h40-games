@@ -94,6 +94,8 @@ export const fxFiles = {
   muzzle: '/bang/scene/fx/fx-muzzle-flash.webp', smokeA: '/bang/scene/fx/fx-smoke-a.webp', smokeB: '/bang/scene/fx/fx-smoke-b.webp', bullet: '/bang/scene/fx/fx-bullet.webp', impact: '/bang/scene/fx/fx-impact.webp', explosion: '/bang/scene/fx/fx-explosion.webp', jail: '/bang/scene/fx/fx-jail-bars.webp', sparkle: '/bang/scene/fx/fx-sparkle.webp',
 } as const;
 declare const __SCENE_FILES__: string[];
+declare const __PHOTO_FILES__: string[];
+export const availablePhotoFiles: readonly string[] = typeof __PHOTO_FILES__ === 'undefined' ? [] : __PHOTO_FILES__;
 export const availableSceneFiles: readonly string[] = typeof __SCENE_FILES__ === 'undefined' ? [] : __SCENE_FILES__;
 export const cowboyVariants = [sceneFiles.cowboy, optionalSceneFiles.cowboyB, optionalSceneFiles.cowboyC, optionalSceneFiles.cowboyD, optionalSceneFiles.cowboyE, optionalSceneFiles.cowboyF];
 export function cowboyFile(playerId: number, available: readonly string[] = availableSceneFiles) {

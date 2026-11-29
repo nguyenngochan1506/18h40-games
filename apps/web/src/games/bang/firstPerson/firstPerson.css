@@ -239,3 +239,13 @@
 }
 .game-bang .first-person-board .projected-hand-card[data-discard-picked]:not([data-offscreen]) { background: #a6473880; }
 .game-bang .first-person-board .projected-table.discard-drop:not(.drop-ready) { visibility: hidden; }
+.game-bang .first-person-board .projected-photo { cursor: zoom-in; }
+.game-bang .photo-viewer {
+  position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 32px;
+  background: #0d0805e6; cursor: zoom-out;
+}
+.game-bang .photo-viewer img {
+  max-width: min(100%, 1024px); max-height: 100%; object-fit: contain;
+  border: 10px solid #3b2416; border-radius: 4px; box-shadow: 0 12px 40px #000c;
+}
+.game-bang .first-person-board .projected-photo:not([data-offscreen]):is(:hover, :focus-visible) { background: #ffd27a59; }
