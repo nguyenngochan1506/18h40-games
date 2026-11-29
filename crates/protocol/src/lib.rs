@@ -345,7 +345,7 @@ mod tests {
             json!({"v":PROTOCOL_VERSION,"type":"take_seat"}),
             json!({"v":PROTOCOL_VERSION,"type":"voice_token","nonce":1}),
             json!({"v":PROTOCOL_VERSION,"type":"voice_leave","nonce":2}),
-            json!({"v":PROTOCOL_VERSION,"type":"table_presence","presence":{"game":"bang","payload":{"yaw":40,"pitch":-35}}}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","presence":{"game":"bang","payload":{"yaw":40,"pitch":-35,"lean":4}}}),
             json!({"v":PROTOCOL_VERSION,"type":"table_presence","presence":{"game":"bang","payload":null}}),
             json!({"v":PROTOCOL_VERSION,"type":"change_game","game":"uno"}),
             json!({"v":PROTOCOL_VERSION,"type":"start_game"}),
@@ -368,7 +368,7 @@ mod tests {
             json!({"v":PROTOCOL_VERSION,"type":"joined","room_code":"ABCDE","token":"secret","room":room,"game":null,"voice_enabled":false}),
             json!({"v":PROTOCOL_VERSION,"type":"room_state","room":room}),
             json!({"v":PROTOCOL_VERSION,"type":"left"}),
-            json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":{"yaw":40,"pitch":-35}}}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":{"yaw":40,"pitch":-35,"lean":4}}}),
             json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":null}}),
         ] {
             let message: ServerMessage = serde_json::from_value(value.clone()).unwrap();

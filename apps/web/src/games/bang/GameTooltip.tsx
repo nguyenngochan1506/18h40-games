@@ -42,7 +42,7 @@ export default function GameTooltip({ root, enabled, dragging }: { root: RefObje
       }
       if (next === current || next === dismissed) return;
       clear(); setTarget(null); setPosition(null); current = next;
-      if (next && !next.closest(':disabled,[inert]')) timers.current.show = window.setTimeout(() => setTarget(next), next.dataset.tip?.startsWith('card:') ? 120 : 350);
+      if (next && !next.closest(':disabled,[inert]')) timers.current.show = window.setTimeout(() => setTarget(next), /^(card|character-card):/.test(next.dataset.tip ?? '') ? 120 : 350);
     };
     const leave = (event: Event) => {
       let from = find(event.target);
@@ -108,7 +108,7 @@ export default function GameTooltip({ root, enabled, dragging }: { root: RefObje
   }, [target, id]);
   if (!content || !target || !portal) return null;
   return createPortal(<div ref={tip} id={id} role="tooltip" className={`game-tooltip${content.image ? ' card-preview' : ''}`} style={position ? { ...position, visibility: 'visible' } : { left: 0, top: 0, visibility: 'hidden' }} onPointerEnter={content.image ? undefined : clear} onPointerLeave={content.image ? undefined : hide}>
-    {content.image && <div className="preview-art"><DecodedImage key={content.image} src={content.image} loading="eager" /><span className={`preview-rank${target.querySelector('.red-suit') ? ' red-suit' : ''}`} aria-hidden="true">{target.querySelector('.card-face')?.textContent}</span></div>}
+    {content.image && <div className="preview-art"><DecodedImage key={content.image} src={content.image} loading="eager" />{target.dataset.tip?.startsWith('card:') && <span className={`preview-rank${target.querySelector('.red-suit') ? ' red-suit' : ''}`} aria-hidden="true">{target.querySelector('.card-face')?.textContent}</span>}</div>}
     <strong>{content.title}</strong><p>{content.text}</p>
     {content.image && target.dataset.tipStatus && <small>{target.dataset.tipStatus}</small>}
   </div>, portal);

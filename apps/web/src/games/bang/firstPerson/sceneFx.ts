@@ -2,9 +2,9 @@ import { eventsToFx, FX_CONCURRENT, scheduleFx, shouldPlayFx } from '../fx/fx.ts
 import type { FxAnchor, FxBatch, FxContext, FxCue } from '../fx/fx.ts';
 import { DEAL_DURATION, dealPlan } from '../tableMotion.ts';
 import type { CardId } from '../../../generated/protocol.ts';
-import { tableSeats } from './camera.ts';
+import { tableHeight, tableSeats } from './camera.ts';
 
-export const tableHeight = .92;
+export { tableHeight } from './camera.ts';
 export const equipmentRadius = 2.38;
 export const pileOffset = .33;
 

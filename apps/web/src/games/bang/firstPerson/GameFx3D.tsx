@@ -7,6 +7,7 @@ import type { BufferGeometry, Group, InstancedMesh, Mesh, MeshBasicMaterial } fr
 import { cardFace } from '../cardCatalog';
 import { backFiles, cardArt } from '../scene/assetMap';
 import PrintedFace from './PrintedFace';
+import DynamiteModel from './DynamiteModel';
 import { anchorPosition, cueProgress, cueTarget, tableHeight } from './sceneFx';
 import type { SceneCue, ScenePoint, SeatPosition } from './sceneFx';
 import type { SceneModels } from './ProjectTargets';
@@ -49,8 +50,9 @@ function FlyingCard({ cue, from, to, models }: { cue: SceneCue; from: ScenePoint
       mesh.scale.setScalar(1 + (attached.getWorldScale(size).y / .60 - 1) * attachment);
     }
   });
+  const printed = <PrintedFace file={file} width={.39} height={.60} />;
   return <group ref={card} position={from}>
-    <PrintedFace file={file} width={.39} height={.60} />
+    {cue.fuse ? <DynamiteModel rotation={[Math.PI / 2, Math.PI / 2, 0]} fallback={printed} /> : printed}
   </group>;
 }
 
@@ -89,10 +91,12 @@ function Shot({ cue, from, to }: { cue: SceneCue; from: ScenePoint; to: ScenePoi
 function Flash({ cue, at, labels }: { cue: SceneCue; at: ScenePoint; labels: RefObject<HTMLDivElement> }) {
   const light = useRef<OrbMesh>(null), smoke = useRef<OrbMesh>(null);
   const explosion = cue.kind === 'explosion';
+  const dynamite = useRef<Group>(null);
   const color = cue.kind === 'heal' || cue.result === 'good' ? '#aeee76'
     : cue.kind === 'damage' || cue.result === 'bad' ? '#f7503b'
     : cue.kind === 'deflect' ? '#fff0ac' : '#ffaa53';
   useCueFrame(cue, progress => {
+    if (dynamite.current) dynamite.current.visible = progress < .25;
     if (light.current) {
       light.current.scale.setScalar(.25 + progress * (explosion ? 1.8 : 1.15));
       light.current.material.opacity = Math.sin(Math.PI * progress) * (explosion ? .85 : .67);
@@ -104,6 +108,9 @@ function Flash({ cue, at, labels }: { cue: SceneCue; at: ScenePoint; labels: Ref
     }
   });
   return <group position={at}>
+    {explosion && <group ref={dynamite} position={[0, -.22, 0]}>
+      <DynamiteModel />
+    </group>}
     <mesh ref={light}><sphereGeometry args={[explosion ? .52 : .23, 12, 8]} /><meshBasicMaterial color={color} transparent opacity={0} depthWrite={false} blending={AdditiveBlending} /></mesh>
     {explosion && <mesh ref={smoke}><sphereGeometry args={[.42, 9, 7]} /><meshBasicMaterial color="#675246" transparent opacity={0} depthWrite={false} /></mesh>}
     {cue.label && <Html center portal={labels} position={[0, explosion ? .55 : .31, 0]} zIndexRange={[3, 2]} className="first-person-fx-label">{cue.label}</Html>}

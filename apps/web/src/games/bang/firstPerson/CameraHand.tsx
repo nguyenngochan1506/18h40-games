@@ -5,6 +5,7 @@ import { MathUtils, PerspectiveCamera } from 'three';
 import type { Group, MeshBasicMaterial } from 'three';
 import type { CardId } from '../../../generated/protocol';
 import { cardFace } from '../cardCatalog';
+import { tableHeight } from './camera';
 import { cardArt } from '../scene/assetMap';
 import { handCardDepth, handCardPose, handCardWidth, handDistance } from './handLayout';
 import PrintedFace from './PrintedFace';
@@ -51,13 +52,16 @@ function HeldCard({ id, file, index, count, arriving, layer, models, reduced }: 
   </group>;
 }
 
-export default function CameraHand({ hand, cues, ...scene }: HandScene & { hand: CardId[]; cues: SceneCue[] }) {
+export default function CameraHand({ hand, cues, jailed, ...scene }: HandScene & { hand: CardId[]; cues: SceneCue[]; jailed: boolean }) {
   const rig = useRef<Group>(null), anchor = useRef<Group>(null);
   const registerAnchor = bindSceneTarget(scene.models, 'hand', 0, 0);
   useFrame(({ camera }) => {
     if (!rig.current || !anchor.current || !(camera instanceof PerspectiveCamera)) return;
     rig.current.position.copy(camera.position);
     rig.current.quaternion.copy(camera.quaternion);
+    // Keep flight anchors above the table at low camera heights without changing the fan's screen size.
+    const aboveTable = (camera.position.y - tableHeight - .12) / 1.35;
+    rig.current.scale.setScalar(jailed ? .18 : Math.min(1, aboveTable));
     const pose = handCardPose(0, 1, frustumHeight(camera), camera.aspect);
     anchor.current.position.set(pose.x, pose.y, pose.z);
     anchor.current.scale.setScalar(pose.scale);

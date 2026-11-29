@@ -1,12 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ComponentProps, ReactNode, RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
+import { Html, Hud } from '@react-three/drei';
 import { BackSide, Color, MathUtils, PCFShadowMap, PerspectiveCamera, SRGBColorSpace } from 'three';
 import type { Group, MeshBasicMaterial, MeshStandardMaterial } from 'three';
 import type { BangCameraLook, CardId, GameSeat, PublicPlayer, SpectatorView } from '../../../generated/protocol.ts';
 import type { GameBoardProps } from '../../types';
 import type { TablePresence } from '../../../shared/tablePresence';
+import VoiceIcon from '../../../shared/VoiceIcon';
+import type { MemberVoice } from '../../../shared/MemberList';
 import Board from '../Board';
 import { cardFace } from '../cardCatalog';
 import { orderedEquipment } from '../equipment';
@@ -14,13 +16,15 @@ import { roles } from '../i18n';
 import { backFiles, cardArt, characterFiles } from '../scene/assetMap';
 import type { FxBatch } from '../fx/fx';
 import { selectGameView } from '../state';
-import { cameraSpeedRange, canRotatePointer, centeredLook, followTurnYaw, playerCameraPosition, playerFov, quantizeCameraLook, readCameraLook, readCameraSpeed, rotateLook, seatRadius, spectatorFov, standeeLabelHeight, standeeLook, tableSeats } from './camera';
+import { cameraSpeedRange, canRotatePointer, centeredLook, clampLean, followTurnYaw, leanedCameraPosition, playerCameraPosition, playerFov, quantizeCameraLook, readCameraLook, readCameraSpeed, rotateLook, seatRadius, spectatorFov, standeeBaseHeight, standeeLabelHeight, standeeLook, tableRadius, tableSeats } from './camera';
+import { listenForLeanWheel } from './cameraInput';
 import { cueProgress, equipmentRadius, pileOffset, tableHeight } from './sceneFx';
 import type { SceneCue, SeatPosition } from './sceneFx';
 import { useSceneFx } from './useSceneFx';
 import GameFx3D from './GameFx3D';
+import DynamiteModel from './DynamiteModel';
 import CameraHand from './CameraHand';
-import PrintedFace from './PrintedFace';
+import PrintedFace, { FaceAnisotropy } from './PrintedFace';
 import ProjectTargets, { bindSceneTarget } from './ProjectTargets';
 import type { SceneModels } from './ProjectTargets';
 import ProjectedTargetLayer from './ProjectedTargetLayer';
@@ -36,6 +40,53 @@ const arrowLook = {
   ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 5], ArrowDown: [0, -5],
 } as const;
 const shadowSettings = { type: PCFShadowMap, autoUpdate: false, needsUpdate: true };
+const noSubscription = () => () => {};
+function selectSceneVoice(voice: MemberVoice | undefined) {
+  let previous: { available?: boolean; speakers: ReadonlySet<string> } = { speakers: new Set() };
+  return () => {
+    const state = voice?.snapshot();
+    const speakers = new Set(state?.speakers);
+    if (previous.available !== state?.available || speakers.size !== previous.speakers.size ||
+        [...speakers].some(id => !previous.speakers.has(id))) previous = { available: state?.available, speakers };
+    return previous;
+  };
+}
+const dynamiteSource = 'https://sketchfab.com/3d-models/tnt-dynamite-bundle-stylized-low-poly-game-ready-422881bf69d04437acd3a86748e41a63';
+
+function SpeakingIcon() {
+  return <span className="first-person-speaking" role="img" aria-label="Đang nói" title="Đang nói"><VoiceIcon name="audio" /></span>;
+}
+
+function isJailed(player: PublicPlayer) {
+  return player.alive && player.in_play.some(id => cardFace(id)?.kind === 'jail');
+}
+
+function JailCage({ viewer = false }: { viewer?: boolean }) {
+  const halfWidth = viewer ? .80 : .72;
+  const halfDepth = viewer ? .64 : .54;
+  const bottom = viewer ? .45 : .51, top = viewer ? 3.04 : 2.31;
+  const middle = (top + bottom) / 2;
+  const barWidth = viewer ? .028 : .045;
+  const metal = { color: '#54504b', roughness: .58, metalness: .4, emissive: '#302b27', emissiveIntensity: viewer ? .48 : 0 };
+  return <group>
+    {[-halfDepth, halfDepth].map(z => <group key={z} position={[0, 0, z]}>
+      {[-1, -.64, -.31, .31, .64, 1].map(column => <mesh key={column} position={[column * halfWidth, middle, 0]}>
+        <boxGeometry args={[barWidth, top - bottom, barWidth]} /><meshStandardMaterial {...metal} />
+      </mesh>)}
+      {[bottom, top].map(y => <mesh key={y} position={[0, y, 0]}>
+        <boxGeometry args={[halfWidth * 2 + .04, .06, .06]} /><meshStandardMaterial {...metal} />
+      </mesh>)}
+    </group>)}
+    {[-halfWidth, halfWidth].map(x => <group key={x} position={[x, 0, 0]}>
+      {(viewer ? [-.34, .34] : [0]).map(row => <mesh key={row} position={[0, middle, row * halfDepth]}>
+        <boxGeometry args={[barWidth, top - bottom, barWidth]} /><meshStandardMaterial {...metal} />
+      </mesh>)}
+      {[bottom, top].map(y => <mesh key={y} position={[0, y, 0]}>
+        <boxGeometry args={[.06, .06, halfDepth * 2]} /><meshStandardMaterial {...metal} />
+      </mesh>)}
+    </group>)}
+  </group>;
+}
 
 function woodGrain() {
   const canvas = document.createElement('canvas');
@@ -73,10 +124,13 @@ type CameraControl = {
   lastManual: number;
 };
 
-function TableCamera({ seat, seatCount, origin, control, explosion }: { seat?: SeatPosition; seatCount: number; origin: typeof spectatorCamera; control: RefObject<CameraControl>; explosion?: SceneCue }) {
+function TableCamera({ seat, seatCount, origin, control, explosion, reduced }: {
+  seat?: SeatPosition; seatCount: number; origin: typeof spectatorCamera; control: RefObject<CameraControl>; explosion?: SceneCue; reduced: boolean;
+}) {
+  const lean = useRef(0);
   const { width, height } = useThree(state => state.size);
   const fov = useMemo(() => seat ? playerFov(width / Math.max(1, height), seatCount) : spectatorFov, [seat, width, height, seatCount]);
-  useFrame(({ camera, invalidate }) => {
+  useFrame(({ camera, invalidate }, delta) => {
     if (camera instanceof PerspectiveCamera && camera.fov !== fov) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
@@ -94,9 +148,12 @@ function TableCamera({ seat, seatCount, origin, control, explosion }: { seat?: S
       current.look = { ...current.look, yaw: from + (to - from) * (1 - (1 - progress) ** 3) };
       if (progress < 1) invalidate(); else current.follow = null;
     }
+    lean.current = reduced ? current.look.lean : easePose(lean.current, current.look.lean, delta);
+    if (lean.current !== current.look.lean) invalidate();
+    const position = leanedCameraPosition(origin, seat.angle, current.look.yaw, lean.current);
     const p = explosion ? cueProgress(explosion, now) : 1;
     const shake = Math.sin(p * 48) * (1 - p) * .033;
-    camera.position.set(origin.x + Math.cos(seat.angle) * shake, origin.y + shake * .4, origin.z - Math.sin(seat.angle) * shake);
+    camera.position.set(position.x + Math.cos(seat.angle) * shake, position.y + shake * .4, position.z - Math.sin(seat.angle) * shake);
     camera.rotation.set(current.look.pitch * degrees, (seat.angle - current.look.yaw * degrees), 0, 'YXZ');
   }, -2);
   return null;
@@ -110,30 +167,37 @@ function TableCard({ id, x = 0, y = 0, register }: { id: CardId | null; x?: numb
   </group>;
 }
 
-function easeStandeeAngle(current: number, target: number, delta: number) {
+function easePose(current: number, target: number, delta: number) {
   return Math.abs(current - target) < .002 ? target : MathUtils.damp(current, target, 12, Math.min(delta, 1 / 30));
 }
 
-function TableSeat({ player, nickname, seat, own, turn, labels, cues, models, tablePresence }: {
-  player: PublicPlayer; nickname: string; seat: SeatPosition; own: boolean; turn: boolean; labels: RefObject<HTMLDivElement>; cues: SceneCue[]; models: SceneModels; tablePresence?: TablePresence;
+function TableSeat({ player, nickname, seat, seatCount, own, turn, speaking, labels, cues, models, tablePresence }: {
+  player: PublicPlayer; nickname: string; seat: SeatPosition; seatCount: number; own: boolean; turn: boolean; speaking: boolean; labels: RefObject<HTMLDivElement>; cues: SceneCue[]; models: SceneModels; tablePresence?: TablePresence;
 }) {
   const equipment = orderedEquipment(player.in_play);
+  const jailed = isJailed(player);
   const gap = Math.min(.44, 1.48 / Math.max(1, equipment.length - 1));
-  const standee = useRef<Group>(null), face = useRef<MeshBasicMaterial>(null), reverse = useRef<MeshBasicMaterial>(null), frame = useRef<MeshStandardMaterial>(null);
-  const lean = useRef(0);
+  const pose = useRef<Group>(null), standee = useRef<Group>(null), face = useRef<MeshBasicMaterial>(null), reverse = useRef<MeshBasicMaterial>(null), frame = useRef<MeshStandardMaterial>(null);
+  const shown = useRef(centeredLook);
   const damage = cues.find(cue => cue.kind === 'damage' && cue.to === player.id && cue.playing);
   const eliminated = cues.find(cue => cue.kind === 'eliminate' && cue.to === player.id);
   useFrame(({ invalidate }, delta) => {
-    if (!standee.current) return;
+    if (!standee.current || !pose.current) return;
     const now = performance.now();
     const fall = eliminated ? eliminated.playing ? cueProgress(eliminated, now) : 0 : player.alive ? 0 : 1;
     const hit = damage ? cueProgress(damage, now) : 1;
-    standee.current.position.x = Math.sin(hit * 45) * (1 - hit) * .085;
-    const { yaw, pitch } = standeeLook(readCameraLook(tablePresence?.get(player.id)));
-    lean.current = easeStandeeAngle(lean.current, pitch, delta);
-    standee.current.rotation.x = fall * fall * 1.24 + lean.current * (1 - fall);
-    standee.current.rotation.y = easeStandeeAngle(standee.current.rotation.y, yaw, delta);
-    if (standee.current.rotation.y !== yaw || lean.current !== pitch) invalidate();
+    standee.current.position.x = Math.sin(hit * 45) * (1 - hit) * (jailed ? .025 : .085);
+    const look = player.alive ? readCameraLook(tablePresence?.get(player.id)) ?? centeredLook : centeredLook;
+    shown.current = {
+      yaw: easePose(shown.current.yaw, look.yaw, delta),
+      pitch: easePose(shown.current.pitch, look.pitch, delta),
+      lean: easePose(shown.current.lean, look.lean, delta),
+    };
+    const { x, y, z, yaw, pitch } = standeeLook(shown.current, seatCount);
+    pose.current.position.set(x, y, z);
+    standee.current.rotation.x = fall * fall * 1.24 + pitch * (1 - fall);
+    standee.current.rotation.y = yaw;
+    if (shown.current.yaw !== look.yaw || shown.current.pitch !== look.pitch || shown.current.lean !== look.lean) invalidate();
     for (const material of [face.current, reverse.current]) {
       if (!material) continue;
       material.opacity = 1 - fall * .58;
@@ -149,8 +213,8 @@ function TableSeat({ player, nickname, seat, own, turn, labels, cues, models, ta
       </mesh>}
       <mesh castShadow position={[0, .25, 0]}><boxGeometry args={[.72, .50, .66]} /><meshStandardMaterial color="#4c2b1d" /></mesh>
       <mesh castShadow position={[0, .75, .30]}><boxGeometry args={[.70, .56, .10]} /><meshStandardMaterial color="#683e28" roughness={.79} /></mesh>
-      {!own && <>
-        <group ref={standee} position={[0, .58, 0]} rotation={[0, 0, 0, 'YXZ']}>
+      {!own && <group ref={pose}>
+        <group ref={standee} position={[0, standeeBaseHeight, 0]} rotation={[0, 0, 0, 'YXZ']}>
           <mesh ref={registerSeat} position={[0, .82, 0]} receiveShadow><boxGeometry args={[1.08, 1.64, standeeDepth]} /><meshStandardMaterial ref={frame} transparent roughness={.85} color={turn ? '#b7864b' : '#674329'} /></mesh>
           <group position={[0, .82, -(standeeDepth / 2 + .003)]} rotation={[0, Math.PI, 0]}>
             <PrintedFace file={characterFiles[player.character]} width={1.00} height={1.55} material={face} />
@@ -160,23 +224,38 @@ function TableSeat({ player, nickname, seat, own, turn, labels, cues, models, ta
           </group>
         </group>
         <Html center portal={labels} position={[0, player.alive || eliminated ? standeeLabelHeight : 1.52, 0]} zIndexRange={[1, 0]} className="first-person-label">
-          <strong>{nickname}</strong>
-          <span>{Math.max(0, player.health)}/{player.max_health} máu{player.role ? ` · ${roles[player.role].name}` : ''}</span>
+          <div className="first-person-seat-name"><strong>{nickname}</strong>{speaking && <SpeakingIcon />}</div>
+          <div className="first-person-seat-stats">
+            <span className="bullet-icons" role="img" aria-label={`${Math.max(0, player.health)} trên ${player.max_health} máu`}>
+              {Array.from({ length: player.max_health }, (_, index) => <i key={index} className={index < player.health ? '' : 'spent'} />)}
+            </span>
+            <span className="hand-count" aria-label={`${player.hand_count} lá trên tay`}><i aria-hidden="true" />{player.hand_count}</span>
+          </div>
+          {player.role && <span>{roles[player.role].name}</span>}
         </Html>
-      </>}
+      </group>}
+      {!own && jailed && <JailCage />}
     </group>
     {own && <group ref={registerSeat} position={[0, 1.25, 2.22]} />}
     <group position={[0, tableHeight + .01, equipmentRadius]}>
-      {equipment.map((id, index) => <TableCard key={id} id={id} x={(index - (equipment.length - 1) / 2) * gap}
-        y={index * .001} register={bindSceneTarget(models, `card-${player.id}-${id}`, .39, .60)} />)}
+      {equipment.map((id, index) => {
+        const x = (index - (equipment.length - 1) / 2) * gap;
+        const moving = cues.some(cue => cue.fuse && cue.card === id && cue.to === `equipment-${player.id}`);
+        return <group key={id}>
+          <TableCard id={id} x={x} y={index * .001} register={bindSceneTarget(models, `card-${player.id}-${id}`, .39, .60)} />
+          {cardFace(id)?.kind === 'dynamite' && !moving && <group position={[x, 0, -.34]} rotation={[0, Math.PI / 2, 0]}>
+            <DynamiteModel castShadow />
+          </group>}
+        </group>;
+      })}
     </group>
   </group>;
 }
 
-function SaloonTable({ table, seats, positions, viewer, control, labels, cues, models, quality, tablePresence }: {
+function SaloonTable({ table, seats, positions, viewer, control, labels, cues, models, quality, speakers, tablePresence, jailed, reduced }: {
   table: SpectatorView; seats: GameSeat[]; positions: ReadonlyMap<number, SeatPosition>; viewer: number | null;
   control: RefObject<CameraControl>; labels: RefObject<HTMLDivElement>; cues: SceneCue[];
-  models: SceneModels; quality: ReturnType<typeof sceneQuality>; tablePresence?: TablePresence;
+  models: SceneModels; quality: ReturnType<typeof sceneQuality>; speakers: ReadonlySet<string>; tablePresence?: TablePresence; jailed: boolean; reduced: boolean;
 }) {
   const own = viewer === null ? undefined : positions.get(viewer);
   const cameraOrigin = own ? playerCameraPosition(own, seats.length) : spectatorCamera;
@@ -185,7 +264,10 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
   const [wood] = useState(woodGrain);
   const [felt] = useState(feltTexture);
   return <>
-    <TableCamera seat={own} seatCount={seats.length} origin={cameraOrigin} control={control} explosion={explosion} />
+    <TableCamera seat={own} seatCount={seats.length} origin={cameraOrigin} control={control} explosion={explosion} reduced={reduced} />
+    {own && jailed && <group rotation={[0, own.angle, 0]}>
+      <group position={[0, 0, Math.hypot(cameraOrigin.x, cameraOrigin.z)]}><JailCage viewer /></group>
+    </group>}
     <color attach="background" args={['#271914']} />
     <fog attach="fog" args={['#271914', 10, 21]} />
     <ambientLight color="#ffe6bd" intensity={1.45} />
@@ -210,7 +292,7 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
       <cylinderGeometry args={[.36, .61, .86, 12]} /><meshStandardMaterial color="#50301e" />
     </mesh>
     <mesh castShadow receiveShadow position={[0, tableHeight - .09, 0]}>
-      <cylinderGeometry args={[3.08, 3.08, .18, 64]} />
+      <cylinderGeometry args={[tableRadius, tableRadius, .18, 64]} />
       <meshStandardMaterial roughness={.68}>
         <canvasTexture attach="map" args={[wood]} colorSpace={SRGBColorSpace} />
       </meshStandardMaterial>
@@ -226,8 +308,8 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
     {seats.map(seat => {
       const player = table.players.find(player => player.id === seat.player_id);
       const position = positions.get(seat.player_id);
-      return player && position && <TableSeat key={seat.player_id} player={player} nickname={seat.nickname} seat={position}
-        own={seat.player_id === viewer} turn={!table.winner && table.turn.player === player.id} labels={labels} cues={cues} models={models} tablePresence={tablePresence} />;
+      return player && position && <TableSeat key={seat.player_id} player={player} nickname={seat.nickname} seat={position} seatCount={seats.length}
+        own={seat.player_id === viewer} speaking={speakers.has(seat.member_id)} turn={!table.winner && table.turn.player === player.id} labels={labels} cues={cues} models={models} tablePresence={tablePresence} />;
     })}
     <group position={[0, tableHeight, 0]} rotation={[0, own?.angle ?? 0, 0]}>
       {table.draw_count > 0 && <>
@@ -252,9 +334,9 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
   </>;
 }
 
-function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, effectsEnabled, targets, onContextLost, rotationSpeed, tablePresence, publishTablePresence }: {
+function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, effectsEnabled, targets, onContextLost, rotationSpeed, speakers, tablePresence, publishTablePresence }: {
   table: SpectatorView; seats: GameSeat[]; viewer: number | null; you: number | null; batch: FxBatch | null;
-  hand: CardId[]; setupBatch: FxBatch | null; effectsEnabled: boolean; targets: ReactNode; onContextLost: () => void; rotationSpeed: number; tablePresence?: TablePresence; publishTablePresence?: GameBoardProps['publishTablePresence'];
+  hand: CardId[]; setupBatch: FxBatch | null; effectsEnabled: boolean; targets: ReactNode; onContextLost: () => void; rotationSpeed: number; speakers: ReadonlySet<string>; tablePresence?: TablePresence; publishTablePresence?: GameBoardProps['publishTablePresence'];
 }) {
   const control = useRef<CameraControl>({ look: centeredLook, follow: null, lastManual: -Infinity });
   const invalidateScene = useRef<(() => void) | null>(null);
@@ -274,6 +356,7 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
   }, [seats]);
   const own = viewer === null ? undefined : positions.get(viewer);
   const canLook = !!own;
+  const jailed = table.players.some(player => player.id === viewer && isJailed(player));
   const { allowMotion, cues } = useSceneFx(batch, { players: table.players, seats, you, waiting: table.waiting }, effectsEnabled, { batch: rendererReady ? setupBatch : null, hand });
   const turn = table.winner ? null : table.turn.player;
   const finished = !!table.winner;
@@ -284,7 +367,7 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
     let timer: number;
     const publish = () => {
       const look = quantizeCameraLook(control.current.look);
-      if (look.yaw !== previous?.yaw || look.pitch !== previous.pitch) {
+      if (look.yaw !== previous?.yaw || look.pitch !== previous.pitch || look.lean !== previous.lean) {
         if (publishTablePresence({ game: 'bang', payload: look })) previous = look;
       }
       timer = window.setTimeout(publish, 200);
@@ -310,28 +393,44 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
     previousTurn.current = turn;
     const now = performance.now();
     const yaw = followTurnYaw(own, turn === null ? undefined : positions.get(turn), camera.look.yaw,
-      { allowed: allowMotion && !drag.current, now, lastManual: camera.lastManual, seatCount: seats.length });
+      { allowed: allowMotion && !drag.current, now, lastManual: camera.lastManual, seatCount: seats.length, lean: camera.look.lean });
     camera.follow = yaw === null || yaw === camera.look.yaw ? null : { from: camera.look.yaw, to: yaw, startedAt: now };
     if (camera.follow) invalidateScene.current?.();
   }, [turn, own, positions, allowMotion, seats.length]);
 
-  const manualLook = (look: typeof centeredLook) => {
+  const manualLook = useCallback((look: typeof centeredLook) => {
     control.current = { look, follow: null, lastManual: performance.now() };
     invalidateScene.current?.();
-  };
+  }, []);
+  const changeLean = useCallback((delta: number) => {
+    const look = control.current.look;
+    const lean = clampLean(look.lean + delta * rotationSpeed);
+    if (lean !== look.lean) manualLook({ ...look, lean });
+  }, [manualLook, rotationSpeed]);
+  useEffect(() => {
+    const viewport = surface.current;
+    if (canLook && viewport) return listenForLeanWheel(viewport, changeLean);
+  }, [canLook, changeLean]);
   useEffect(() => {
     const element = surface.current;
     element?.addEventListener('webglcontextlost', onContextLost, true);
     return () => element?.removeEventListener('webglcontextlost', onContextLost, true);
   }, [onContextLost]);
 
-  return <div className="first-person-scene">
+  return <div className="first-person-scene" data-motion-off={!allowMotion || undefined}>
     <div className="first-person-viewport" ref={surface} role={canLook ? 'group' : undefined} tabIndex={canLook ? 0 : undefined}
-      aria-label={canLook ? 'Góc nhìn thứ nhất. Giữ chuột phải và kéo, kéo bằng cảm ứng hoặc dùng phím mũi tên để xoay.' : undefined}
-      aria-keyshortcuts={canLook ? 'ArrowLeft ArrowRight ArrowUp ArrowDown' : undefined}
+      aria-label={canLook ? 'Góc nhìn thứ nhất. Giữ chuột phải hoặc dùng phím mũi tên để xoay. Dùng con lăn hoặc W/S để chồm tới và lùi lại.' : undefined}
+      aria-keyshortcuts={canLook ? 'ArrowLeft ArrowRight ArrowUp ArrowDown W S' : undefined}
       onKeyDown={event => {
+        if (!canLook || event.altKey || event.ctrlKey || event.metaKey) return;
+        const key = event.key.toLowerCase();
+        if (key === 'w' || key === 's') {
+          event.preventDefault();
+          changeLean(key === 'w' ? .1 : -.1);
+          return;
+        }
         const movement = arrowLook[event.key as keyof typeof arrowLook];
-        if (!canLook || !movement || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (!movement) return;
         event.preventDefault();
         manualLook(rotateLook(control.current.look, movement[0] * rotationSpeed, movement[1] * rotationSpeed));
       }}
@@ -371,8 +470,12 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
               setRendererReady(true);
             };
           }}>
-          <SaloonTable table={table} seats={seats} positions={positions} viewer={viewer} control={control} labels={labels} cues={cues} models={models} quality={quality} tablePresence={tablePresence} />
-          {viewer !== null && viewer === you && <CameraHand hand={hand} cues={cues} models={models} layer={targetLayer} reduced={!allowMotion} />}
+          <FaceAnisotropy.Provider value={quality.maxAnisotropy}>
+            <SaloonTable table={table} seats={seats} positions={positions} viewer={viewer} control={control} labels={labels} cues={cues} models={models} quality={quality} speakers={speakers} tablePresence={tablePresence} jailed={jailed} reduced={!allowMotion} />
+            {viewer !== null && viewer === you && <Hud>
+              <CameraHand hand={hand} cues={cues} models={models} layer={targetLayer} reduced={!allowMotion} jailed={jailed} />
+            </Hud>}
+          </FaceAnisotropy.Provider>
           <ProjectTargets layer={targetLayer} models={models} />
         </Canvas>
       </div>
@@ -388,6 +491,16 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
 export default function Board3D({ onContextLost, tablePresence, publishTablePresence, ...props }: ComponentProps<typeof Board> & { onContextLost: () => void } & Pick<GameBoardProps, 'tablePresence' | 'publishTablePresence'>) {
   const { table, you, hand } = selectGameView(props.game.view);
   const viewer = props.viewer === undefined ? you : props.viewer;
+  const getVoice = useMemo(() => selectSceneVoice(props.voice), [props.voice]);
+  const voice = useSyncExternalStore(props.voice?.subscribe ?? noSubscription, getVoice);
+  const speakers = useMemo(() => new Set(props.room.members.filter(member => member.online && voice.speakers.has(member.id)).map(member => member.id)),
+    [props.room.members, voice.speakers]);
+  const ownMember = props.game.seats.find(seat => seat.player_id === viewer)?.member_id;
+  const unavailableVoice = props.voice ? 'Thoại chưa bật trong phòng' : 'Thoại chỉ có trong phòng thật';
+  const roomTools = props.roomTools && voice.available !== false ? props.roomTools
+    : <button type="button" className="round-control first-person-voice-off" disabled aria-label={unavailableVoice} title={unavailableVoice}>
+      <VoiceIcon name="headphones" />
+    </button>;
   const speedId = useId();
   const [rotationSpeed, setRotationSpeed] = useState(() => {
     try { return readCameraSpeed(window.localStorage.getItem(cameraSpeedKey)); }
@@ -403,7 +516,10 @@ export default function Board3D({ onContextLost, tablePresence, publishTablePres
         try { window.localStorage.setItem(cameraSpeedKey, String(speed)); } catch { /* Keep the current setting when storage is blocked. */ }
       }} />
   </div>;
-  return <Board {...props} cameraSettings={cameraSettings} firstPersonScene={(effectsEnabled, targets) => <FirstPersonScene table={table} seats={props.game.seats}
+  return <Board {...props} roomTools={roomTools} cameraSettings={cameraSettings}
+    speakingIndicator={ownMember !== undefined && speakers.has(ownMember) && <SpeakingIcon />}
+    sceneCredits={<p className="first-person-credit"><a href={dynamiteSource} target="_blank" rel="noopener noreferrer">Mô hình Dynamite: Valykor (CC BY 4.0)</a></p>}
+    firstPersonScene={(effectsEnabled, targets) => <FirstPersonScene table={table} seats={props.game.seats}
     viewer={viewer} you={you} hand={hand} batch={props.fxBatch ?? null} setupBatch={props.soundBatch ?? null}
-    effectsEnabled={effectsEnabled} targets={targets} onContextLost={onContextLost} rotationSpeed={rotationSpeed} tablePresence={tablePresence} publishTablePresence={publishTablePresence} />} />;
+    effectsEnabled={effectsEnabled} targets={targets} onContextLost={onContextLost} rotationSpeed={rotationSpeed} speakers={speakers} tablePresence={tablePresence} publishTablePresence={publishTablePresence} />} />;
 }

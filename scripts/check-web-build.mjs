@@ -43,10 +43,16 @@ assert.ok(bangEntry.dynamicImports?.includes('src/games/bang/fx/ParticleRenderer
 const firstPersonKey = 'src/games/bang/firstPerson/Board3D.tsx';
 visit('src/games/bang/index.ts');
 assert.ok(manifest[firstPersonKey]?.isDynamicEntry && !reachable.has(firstPersonKey), 'The 2D game must not eagerly load the first-person board');
+const dynamiteUrl = '/bang/models/dynamite.glb';
 for (const key of reachable) {
   const file = manifest[key].file;
-  if (file.endsWith('.js')) assert.ok(!(await readFile(join(dist, file), 'utf8')).includes('THREE.WebGLRenderer'), `Three.js leaked into the 2D bundle: ${file}`);
+  if (!file.endsWith('.js')) continue;
+  const code = await readFile(join(dist, file), 'utf8');
+  assert.ok(!code.includes('THREE.WebGLRenderer'), `Three.js leaked into the 2D bundle: ${file}`);
+  assert.ok(!code.includes(dynamiteUrl), `Dynamite model leaked into the 2D bundle: ${file}`);
 }
+assert.ok((await readFile(join(dist, manifest[firstPersonKey].file), 'utf8')).includes(dynamiteUrl), 'The first-person chunk must reference the Dynamite model');
+assert.deepEqual(await readFile(join(dist, dynamiteUrl)), await readFile(new URL(`../assets${dynamiteUrl}`, import.meta.url)));
 console.log('Production lazy first-person board: PASS');
 assert.match(await readFile(join(dist, particleChunk.file), 'utf8'), /WebGL/, 'Lazy particle chunk must contain the Pixi WebGL renderer');
 console.log(`Production lazy particle renderer: PASS (${particleChunk.file})`);
