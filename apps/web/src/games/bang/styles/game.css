@@ -10,7 +10,8 @@
 .game-bang .saloon-scene, .game-bang .saloon-room, .game-bang .saloon-vignette { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .game-bang .saloon-scene { z-index: -2; }
 .game-bang .board-heading { position: absolute; z-index: 2; top: 12px; left: 50%; transform: translateX(-50%); text-align: center; width: 280px; pointer-events: none; }
-.game-bang .board-heading h2 { font: 900 48px/.95 Georgia, serif; letter-spacing: .08em; color: #edca84; text-shadow: 0 3px 0 #492b15, 0 6px 12px #080500; margin: 4px 0; }.game-bang .game-eyebrow { font: 600 12px/1.4 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; }.game-bang .view-label { font: 12px/1.4 system-ui, sans-serif; color: #bca27b; }
+/* Kept only as the focus target on table entry. */
+.game-bang .board-heading h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }.game-bang .game-eyebrow { font: 600 12px/1.4 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; }.game-bang .view-label { font: 12px/1.4 system-ui, sans-serif; color: #bca27b; }
 .game-bang .table-stage { position: absolute; inset: 110px 8% 200px; }
 
 
@@ -45,24 +46,8 @@
 .game-bang.demo-shell { position: relative; min-width: 0; color: #f4deb3; background: #20150e; }
 .game-bang .demo-tools {
   position: absolute; z-index: 45; top: 12px; right: 140px;
-  color: #f4deb3; font: 13px/1.4 system-ui, sans-serif;
 }
-.game-bang .demo-tools > summary {
-  min-height: 44px; padding: 10px 12px;
-  border: 1px solid #9e7e4f; border-radius: 4px;
-  background: #342417; color: #ffebc2; font-weight: 700; cursor: pointer;
-}
-.game-bang .demo-tools[open] {
-  right: 12px; width: min(360px, calc(100% - 24px));
-  background: #35271a; border: 1px solid #96764b; border-radius: 5px;
-  box-shadow: 0 8px 24px #110b07;
-}
-.game-bang .demo-tools[open] > summary { border-width: 0 0 1px; border-radius: 4px 4px 0 0; }
-.game-bang .demo-panel {
-  max-height: min(68dvh, 600px); overflow-y: auto; overscroll-behavior: contain;
-  padding: 12px; scrollbar-width: thin; scrollbar-color: #9c7947 #281d13;
-}
-.game-bang .demo-tools :is(summary, a, select, button, input):focus-visible { outline: 2px solid #ffe3a0; outline-offset: -3px; }
+.game-bang .demo-tools[open] { right: 12px; }
 .game-bang .demo-tools .action.secondary:not([aria-pressed="true"]):hover { background: #f2dfb8; }
 .game-bang .demo-tools .action[aria-pressed="true"] { background: #66482c; color: #ffebc2; border-color: #e9c372; box-shadow: inset 0 1px #a17c4b; }
 .game-bang .demo-tools .action:active { box-shadow: inset 0 2px 4px #29170c88; }

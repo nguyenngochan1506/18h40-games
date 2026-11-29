@@ -1,0 +1,17 @@
+.side-panel { color: #f4deb3; font: 13px/1.4 system-ui, sans-serif; }
+.side-panel > summary {
+  min-height: 44px; padding: 10px 12px;
+  border: 1px solid #9e7e4f; border-radius: 4px;
+  background: #342417; color: #ffebc2; font-weight: 700; cursor: pointer;
+}
+.side-panel[open] {
+  width: min(360px, calc(100% - 24px));
+  background: #35271a; border: 1px solid #96764b; border-radius: 5px;
+  box-shadow: 0 8px 24px #110b07;
+}
+.side-panel[open] > summary { border-width: 0 0 1px; border-radius: 4px 4px 0 0; }
+.side-panel-body {
+  max-height: min(68dvh, 600px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 12px; scrollbar-width: thin; scrollbar-color: #9c7947 #281d13;
+}
+.side-panel :is(summary, a, select, button, input):focus-visible { outline: 2px solid #ffe3a0; outline-offset: -3px; }
