@@ -5,7 +5,7 @@ pub mod werewolf;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -640,6 +640,23 @@ mod tests {
                 .unwrap(),
             joined
         );
+    }
+
+    #[test]
+    fn bang_first_person_defaults_off_and_only_accepts_booleans() {
+        let mut settings = json!({"game":"bang","payload":{
+            "mode":"classic","roles":{"deputy":0,"outlaw":2,"renegade":1},"expansions":[]
+        }});
+        let old: GameSettings = serde_json::from_value(settings.clone()).unwrap();
+        assert_eq!(old, GameSettings::Bang(::bang::GameConfig::default()));
+        assert_eq!(serde_json::to_value(old).unwrap(), settings);
+        settings["payload"]["first_person"] = json!(true);
+        let enabled = serde_json::from_value::<GameSettings>(settings.clone()).unwrap();
+        assert_eq!(serde_json::to_value(enabled).unwrap(), settings);
+        for invalid in [json!("true"), json!(1), Value::Null] {
+            settings["payload"]["first_person"] = invalid;
+            assert!(serde_json::from_value::<GameSettings>(settings.clone()).is_err());
+        }
     }
 
     #[test]

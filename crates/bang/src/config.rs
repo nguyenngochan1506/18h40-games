@@ -63,6 +63,10 @@ pub struct GameConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub action_limit_secs: Option<u32>,
+    /// Show the first-person table for the room. Defaults to false. The engine ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub first_person: bool,
 }
 
 /// Choices the room settings accept for `GameConfig::action_limit_secs`.
@@ -75,6 +79,7 @@ impl Default for GameConfig {
             roles: RoleCounts::standard(4),
             expansions: BTreeSet::new(),
             action_limit_secs: None,
+            first_person: false,
         }
     }
 }
