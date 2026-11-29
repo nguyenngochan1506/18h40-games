@@ -66,12 +66,12 @@ Bổ sung cho các mục trên; chốt khi M1 xong.
 - JSON qua WebSocket, mỗi message có trường `v` (version).
 - Client gửi: tạo phòng, vào phòng, vào lại (token), bắt đầu, hành động trong ván.
 - Server gửi: trạng thái phòng, **chuỗi event** của ván (đã lọc theo người nhận; khán giả nhận bản công khai) cùng số thứ tự, lỗi.
-- Khi vào lại: server gửi **snapshot** (`GameSnapshot{seq, seats, view}` với `view` là `GameView` đã lọc theo người nhận: người chơi, khán giả hoặc người bị loại), sau đó tiếp tục bằng event.
+- Khi vào lại, server gửi **snapshot** (`GameSnapshot{seq, seats, view, clock_ms?}` với `view` là `GameView` đã lọc theo người chơi, khán giả hoặc người bị loại), sau đó tiếp tục bằng event.
 - Frontend dùng chuỗi event để diễn animation (`motion`) thay vì chỉ so sánh hai snapshot.
 
-### Message (protocol v11) **[Chốt]**
+### Message (protocol v12) **[Chốt]**
 
-Mọi message có `v` và `type` (snake_case). Hiện `v = 11`. Client và server phải cập nhật cùng nhau mỗi khi đổi giao thức.
+Mọi message có `v` và `type` (snake_case). Hiện `v = 12`. Client và server phải cập nhật cùng nhau mỗi khi đổi giao thức.
 
 - **Client gửi:** `create_room{nickname, game}`, `join_room{room_code, nickname}`, `rejoin_room{room_code, token}`, `leave_room`, `take_seat`, `change_game{game}`, `start_game`, `update_settings{settings}`, `game_action{action}`, `host_skip`, `transfer_host{member}` (chỉ chủ phòng; người nhận phải đang online), `end_game`, `ping{nonce}`.
 - **Đổi game:** Chủ phòng dùng `change_game` khi phòng đang chờ và game đích đã bật. Khi chọn game khác, server dùng cài đặt mặc định và giới hạn ghế của game mới, đưa mọi người về khán giả rồi gửi `room_state`. Mã phòng, thành viên và token vào lại được giữ. Chọn lại game hiện tại giữ ghế và cài đặt đang dùng.
@@ -80,6 +80,7 @@ Mọi message có `v` và `type` (snake_case). Hiện `v = 11`. Client và serve
 - **Payload theo game** là enum có tag `game` + payload có type, **không dùng JSON tự do**: `GameSettings`, `GameAction`, `GameView` (`{game, payload}`), `GameDelta` (`{game, events, view}`). Mỗi game có kiểu riêng; event đi qua wrapper chỉ tạo được bằng hàm lọc theo người nhận (doctest `compile_fail` chặn đưa state/event thô vào wire).
 - **`room`** (`RoomView`): `code`, `game` (`bang`|`uno`|`werewolf`|`cats`), `settings` (`GameSettings`), `phase` (`waiting`|`playing`), `host`, `you`, `min_players`, `max_players`, `members[]` gồm `id`, `nickname`, `role` (`player`|`spectator`), `online`.
 - **`seq`:** `u32` riêng mỗi ván; `game_started` = 0 và batch setup cũng mang 0; mỗi bước thành công tăng đúng 1 tại một chỗ trong adapter; gói bị từ chối không tăng; `joined.game.seq` là mốc hiện tại.
+- **`clock_ms`** là trường `u32` tùy chọn trong `game_started`, `game_update`, `game_over` và `joined.game`. Chỉ BANG! có giới hạn giờ mới gửi số mili giây còn lại tại lúc tạo bản tin, tối thiểu là 0. Hạn được đặt lại sau mỗi hành động thành công. Khi ván kết thúc, server gửi 0 và client ẩn đồng hồ.
 - **Mã lỗi:** `unsupported_version`, `invalid_message`, `room_not_found`, `nickname_taken`, `invalid_nickname`, `invalid_token`, `already_in_room`, `not_in_room`, `not_host`, `wrong_phase`, `not_enough_players`, `no_free_seat`, `server_busy`, `illegal_action`, `invalid_settings`, `game_unavailable` (game chưa bật).
 
 ## 4. Giao diện chung

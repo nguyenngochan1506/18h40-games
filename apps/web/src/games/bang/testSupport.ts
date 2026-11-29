@@ -1,4 +1,4 @@
-// Adapter tests express BANG payloads directly, then exercise the real v7 sync pipeline.
+// Adapter tests express BANG payloads directly, then exercise the real sync pipeline.
 import type { GameSeat, GameView, ServerMessage as WireMessage } from '../../generated/protocol.ts';
 import { initialGameState as initialSync, receiveGame as receiveWire, receiveGameState as receiveSync, inputLocked } from '../../shared/gameSync.ts';
 import type { GameSyncState } from '../../shared/gameSync.ts';
@@ -8,15 +8,15 @@ import { initialBangState, receiveFrame, selectGameView } from './state.ts';
 import type { BangState } from './state.ts';
 export { selectGameView, inputLocked };
 
-type Step = { v: number; type: 'game_update' | 'game_over'; seq: number; view: BangView; events: BangEvents };
+type Step = { v: number; type: 'game_update' | 'game_over'; seq: number; view: BangView; events: BangEvents; clock_ms?: number };
 export type ServerMessage = Exclude<WireMessage, { type: 'game_started' | 'game_update' | 'game_over' | 'joined' }> |
-  { v: number; type: 'game_started'; seq: number; seats: GameSeat[]; view: BangView } | (Omit<Step, 'type'> & { type: 'game_update' }) | (Omit<Step, 'type'> & { type: 'game_over' }) |
+  { v: number; type: 'game_started'; seq: number; seats: GameSeat[]; view: BangView; clock_ms?: number } | (Omit<Step, 'type'> & { type: 'game_update' }) | (Omit<Step, 'type'> & { type: 'game_over' }) |
   (Omit<Extract<WireMessage, { type: 'joined' }>, 'game'> & { game: BangSnapshot | null });
 const wireGame = (game: BangSnapshot | null) => game ? { ...game, view: { game: 'bang', payload: game.view } as GameView } : null;
 function wire(message: ServerMessage): WireMessage {
   switch (message.type) {
     case 'game_started': return { ...message, view: { game: 'bang', payload: message.view } };
-    case 'game_update': case 'game_over': return { v: message.v, type: message.type, seq: message.seq, update: { game: 'bang', events: message.events, view: message.view } };
+    case 'game_update': case 'game_over': return { v: message.v, type: message.type, seq: message.seq, clock_ms: message.clock_ms, update: { game: 'bang', events: message.events, view: message.view } };
     case 'joined': return { ...message, game: wireGame(message.game) };
     default: return message;
   }

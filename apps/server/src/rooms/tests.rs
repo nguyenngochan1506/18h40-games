@@ -355,6 +355,17 @@ fn start_limited(secs: Option<u32>, now: Instant) -> Box<dyn GameSession> {
         .unwrap()
 }
 
+#[tokio::test(start_paused = true)]
+async fn action_clock_reports_zero_after_the_deadline_until_the_next_step() {
+    let now = Instant::now();
+    let mut game = start_limited(Some(15), now);
+    tokio::time::advance(Duration::from_secs(16)).await;
+    assert_eq!(game.snapshot("1").clock_ms, Some(0));
+    game.apply_default(Instant::now()).unwrap();
+    assert_eq!(game.snapshot("1").clock_ms, Some(15_000));
+    assert_eq!(start_limited(None, now).snapshot("1").clock_ms, None);
+}
+
 #[test]
 fn action_limit_setting_accepts_only_the_listed_values() {
     let module = module(GameKind::Bang);

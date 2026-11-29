@@ -180,17 +180,20 @@ impl GameSession for Session {
             events: BangEvents::for_recipient(&self.events, self.recipient(member)),
             view: self.bang_view(member),
         };
+        let clock_ms = self.clock_ms();
         Some(if self.is_over() {
             ServerMessage::GameOver {
                 v: PROTOCOL_VERSION,
                 seq: self.seq,
                 update,
+                clock_ms,
             }
         } else {
             ServerMessage::GameUpdate {
                 v: PROTOCOL_VERSION,
                 seq: self.seq,
                 update,
+                clock_ms,
             }
         })
     }

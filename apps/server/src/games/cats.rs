@@ -188,12 +188,14 @@ impl GameSession for Session {
                 v: PROTOCOL_VERSION,
                 seq: self.seq,
                 update,
+                clock_ms: None,
             }
         } else {
             ServerMessage::GameUpdate {
                 v: PROTOCOL_VERSION,
                 seq: self.seq,
                 update,
+                clock_ms: None,
             }
         })
     }
