@@ -5,7 +5,6 @@ import type { CardId } from '../../../generated/protocol.ts';
 import { tableSeats } from './camera.ts';
 
 export const tableHeight = .92;
-export const eyeHeight = 1.82;
 export const equipmentRadius = 2.38;
 export const pileOffset = .33;
 

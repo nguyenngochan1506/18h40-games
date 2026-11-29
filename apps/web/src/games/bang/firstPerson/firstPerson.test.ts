@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GameSettings } from '../../../generated/protocol.ts';
-import { canRotatePointer, centeredLook, followTurnYaw, rotateLook, tableSeats } from './camera.ts';
+import { canRotatePointer, centeredLook, followTurnYaw, playerCameraPosition, playerFov, quantizeCameraLook, readCameraLook, readCameraSpeed, rotateLook, standeeLook, tableSeats } from './camera.ts';
 import { FX_BUDGET, FX_CONCURRENT } from '../fx/fx.ts';
 import type { FxBatch } from '../fx/fx.ts';
 import { anchorPosition, canPlaySceneFx, cueTarget, equipmentRadius, pileOffset, planOpeningDeal, planSceneFx } from './sceneFx.ts';
@@ -20,17 +20,52 @@ test('first-person drag starts with the right mouse button or one primary touch 
 });
 
 test('first-person camera keeps yaw and pitch within their limits', () => {
-  assert.deepEqual(rotateLook(centeredLook, 8, -7), { yaw: 8, pitch: -22 });
-  assert.deepEqual(rotateLook(centeredLook, -999, -999), { yaw: -100, pitch: -65 });
-  assert.deepEqual(rotateLook(centeredLook, 999, 999), { yaw: 100, pitch: 0 });
-  assert.deepEqual(rotateLook({ yaw: 100, pitch: -65 }, -6, 5), { yaw: 94, pitch: -60 });
+  assert.deepEqual(rotateLook(centeredLook, 8, -7), { yaw: 8, pitch: -27 });
+  assert.deepEqual(rotateLook(centeredLook, -999, -999), { yaw: -100, pitch: -85 });
+  assert.deepEqual(rotateLook(centeredLook, 999, 999), { yaw: 100, pitch: 8 });
+  assert.deepEqual(rotateLook({ yaw: 100, pitch: -85 }, -6, 5), { yaw: 94, pitch: -80 });
+  assert.deepEqual(playerCameraPosition(tableSeats(4)[0], 4), { x: 0, y: 2.4, z: 4.25 });
+  assert.ok(Math.abs(playerCameraPosition(tableSeats(8)[0], 8).z - 4.6) < 1e-9);
+});
+
+test('stored camera speed falls back safely and matches the range control', () => {
+  for (const value of [null, '', ' ', 'invalid', 'Infinity']) assert.equal(readCameraSpeed(value), 1);
+  assert.equal(readCameraSpeed('0'), .5);
+  assert.equal(readCameraSpeed(' 1.25 '), 1.25);
+  assert.equal(readCameraSpeed('1.4'), 1.5);
+  assert.equal(readCameraSpeed('12'), 2);
+});
+
+test('camera presence quantizes both angles and rejects invalid payloads in BANG', () => {
+  assert.deepEqual(quantizeCameraLook({ yaw: NaN, pitch: NaN }), centeredLook);
+  assert.deepEqual(quantizeCameraLook({ yaw: 19, pitch: -17 }), { yaw: 20, pitch: -15 });
+  assert.deepEqual(quantizeCameraLook({ yaw: 107, pitch: 8 }), { yaw: 100, pitch: 5 });
+  assert.deepEqual(quantizeCameraLook({ yaw: -101, pitch: -90 }), { yaw: -100, pitch: -85 });
+  assert.deepEqual(readCameraLook({ game: 'bang', payload: centeredLook }), centeredLook);
+  for (const payload of [{ yaw: 40, pitch: 10 }, { yaw: 6, pitch: -20 }, { yaw: 40, pitch: -31 }, { yaw: 105, pitch: 5 }, null]) {
+    assert.equal(readCameraLook({ game: 'bang', payload }), undefined);
+  }
+});
+
+test('standees follow the seat-relative look and limit lean from the neutral pose', () => {
+  assert.deepEqual(standeeLook(), { yaw: 0, pitch: 0 });
+  assert.deepEqual(standeeLook({ yaw: 35, pitch: -10 }), { yaw: -35 * Math.PI / 180, pitch: 10 * Math.PI / 180 });
+  assert.deepEqual(standeeLook({ yaw: 100, pitch: -85 }), { yaw: -Math.PI / 3, pitch: -Math.PI / 9 });
+  assert.deepEqual(standeeLook({ yaw: -100, pitch: 5 }), { yaw: Math.PI / 3, pitch: Math.PI / 9 });
+});
+
+test('player framing reserves a name gutter as the room fills or the viewport narrows', () => {
+  assert.ok(playerFov(16 / 9, 4) >= 58);
+  assert.ok(playerFov(16 / 9, 6) > playerFov(16 / 9, 4));
+  assert.ok(playerFov(1437 / 821, 6) > playerFov(16 / 9, 6));
 });
 
 test('turn follow eases only toward another seat after four seconds without manual input', () => {
   const [own, right, opposite, left] = tableSeats(4);
-  const idle = { allowed: true, now: 5000, lastManual: 1000 };
-  assert.equal(followTurnYaw(own, right, 0, idle), 35);
-  assert.equal(followTurnYaw(own, left, 0, idle), -35);
+  const idle = { allowed: true, now: 5000, lastManual: 1000, seatCount: 4 };
+  const bearing = Math.min(35, Math.atan2(3.7, 4.25) * 180 / Math.PI);
+  assert.ok(Math.abs(followTurnYaw(own, right, 0, idle)! - bearing) < 1e-9);
+  assert.ok(Math.abs(followTurnYaw(own, left, 0, idle)! + bearing) < 1e-9);
   assert.equal(followTurnYaw(own, opposite, 0, idle), 0);
   assert.equal(followTurnYaw(own, right, -100, idle), -65);
   assert.equal(followTurnYaw(own, right, 0, { ...idle, lastManual: 1001 }), null);
@@ -41,10 +76,11 @@ test('turn follow eases only toward another seat after four seconds without manu
 
 test('turn follow caps the step toward the true bearing at an eight-seat table', () => {
   const seats = tableSeats(8);
-  const idle = { allowed: true, now: 5000, lastManual: 1000 };
-  assert.equal(followTurnYaw(seats[0], seats[1], 60, idle), 67.5);
+  const idle = { allowed: true, now: 5000, lastManual: 1000, seatCount: 8 };
+  const bearing = Math.atan2(seats[1].x, 4.6 - seats[1].z) * 180 / Math.PI;
+  assert.ok(Math.abs(followTurnYaw(seats[0], seats[1], 60, idle)! - bearing) < 1e-9);
   assert.equal(followTurnYaw(seats[0], seats[1], 0, idle), 35);
-  assert.equal(followTurnYaw(seats[0], seats[7], -60, idle), -67.5);
+  assert.ok(Math.abs(followTurnYaw(seats[0], seats[7], -60, idle)! + bearing) < 1e-9);
   assert.equal(followTurnYaw(seats[0], seats[7], 100, idle), 65);
 });
 
@@ -69,9 +105,9 @@ test('3D FX anchors follow seat IDs and face the piles toward the viewer', () =>
 
 test('projected targets clip partially visible meshes and reject offscreen or behind-camera targets', () => {
   const corners = [{ x: -.5, y: .5, z: .4 }, { x: 1.5, y: .5, z: .4 }, { x: 1.5, y: -.5, z: .4 }, { x: -.5, y: -.5, z: .4 }];
+  const outline = [{ x: 0, y: 0, z: .4 }, { x: 4 / 3, y: 0, z: .4 }, { x: 4 / 3, y: 1, z: .4 }, { x: 0, y: 1, z: .4 }];
   assert.deepEqual(projectedBounds(corners, 800, 600), {
-    left: 200, top: 150, width: 600, height: 300, depth: .4,
-    face: [{ x: 0, y: 0, z: .4 }, { x: 4 / 3, y: 0, z: .4 }, { x: 4 / 3, y: 1, z: .4 }, { x: 0, y: 1, z: .4 }],
+    left: 200, top: 150, width: 600, height: 300, depth: .4, outline, faces: [outline],
   });
   assert.equal(projectedBounds(corners.map(point => ({ ...point, x: point.x + 2 })), 800, 600), null);
   assert.equal(projectedBounds(corners.map(point => ({ ...point, z: 1.01 })), 800, 600), null);
@@ -85,12 +121,28 @@ test('adjacent tilted equipment faces only accept points on the visible face', (
   const hits = (card: typeof barrel, x: number, y: number) => {
     const point = { x: (x - card.left) / card.width, y: (y - card.top) / card.height };
     assert.ok(point.x > 0 && point.x < 1 && point.y > 0 && point.y < 1, 'the bounding box accepts this point');
-    return projectedDepthAt(card.face, point) !== null;
+    return projectedDepthAt(card.faces[0], point) !== null;
   };
   assert.equal(hits(barrel, 36, 25), true);
   assert.equal(hits(schofield, 36, 25), false);
   assert.equal(hits(barrel, 37, 43), false);
   assert.equal(hits(schofield, 37, 43), true);
+});
+
+test('the projected standee hull includes its wooden sides with their own depth', () => {
+  const front = [{ x: -.5, y: .5 }, { x: .5, y: .5 }, { x: .5, y: -.5 }, { x: -.5, y: -.5 }];
+  const bounds = projectedBounds([
+    ...front.map(point => ({ ...point, z: .25 })),
+    ...front.map(({ x, y }) => ({ x: x + .25, y: y - .25, z: .75 })),
+  ], 160, 160)!;
+  assert.deepEqual(bounds.outline.map(({ x, y }) => [x, y]), [[0, 0], [.8, 0], [1, .2], [1, 1], [.2, 1], [0, .8]]);
+  assert.equal(bounds.faces.length, 6);
+  const side = { x: .9, y: .5 };
+  assert.equal(projectedDepthAt(bounds.faces[0], side), null);
+  const depth = (point: typeof side) => Math.min(...bounds.faces.map(face => projectedDepthAt(face, point) ?? Infinity));
+  assert.ok(Math.abs(depth(side) - .5) < 1e-9);
+  assert.equal(depth({ x: .5, y: .5 }), .25);
+  assert.equal(depth({ x: .99, y: .01 }), Infinity);
 });
 
 test('overlapping equipment faces change their depth order across the overlap', () => {

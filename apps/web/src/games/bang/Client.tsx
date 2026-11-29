@@ -47,7 +47,7 @@ function Board(props: GameBoardProps) {
     endGame: props.endGame, leaveRoom: props.leaveRoom, roomTools: props.roomTools, voice: props.voice,
     roomMenu: <>{props.roomMenu}{room.host === room.you && !over && <button className="action secondary" disabled={props.disabled} onClick={props.hostSkip}>Bỏ qua lượt chờ</button>}</>,
   };
-  return <BoardRenderer {...boardProps} renderer={renderer} loading={loading} />;
+  return <BoardRenderer {...boardProps} renderer={renderer} loading={loading} tablePresence={props.tablePresence} publishTablePresence={props.publishTablePresence} />;
 }
 
 export const client: GameClient = { Board, Settings, Root: GameLifetime };

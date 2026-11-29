@@ -540,14 +540,18 @@ test('BANG first-person drag uses the standee projection at drop time', async t 
     firstPersonScene: (_enabled, targets) => createElement('div', null, targets),
   })));
   await settle();
+  const { projectedFaces } = await vite.ssrLoadModule('/src/games/bang/firstPerson/projection.ts');
   const standee = container.querySelector<HTMLElement>('[data-scene-player="1"]')!;
   standee.removeAttribute('data-offscreen');
+  projectedFaces.set(standee, [[{ x: .12, y: 0, z: .4 }, { x: 1, y: .1, z: .4 }, { x: .88, y: 1, z: .4 }, { x: 0, y: .9, z: .4 }]]);
   const home = { x: 80, y: 650, width: 48, height: 80 };
   let rect = { x: 100, y: 130, width: 80, height: 100 };
-  t.mock.method(standee, 'getBoundingClientRect', () => rect);
+  t.mock.method(standee, 'getBoundingClientRect', () => ({ ...rect, left: rect.x, top: rect.y }));
   await act(() => drag.props(1).start(home));
   assert.ok(standee.classList.contains('drop-ready'));
   rect = { ...rect, x: 240 };
+  await act(() => drag.props(1).move({ x: 241, y: 131 }));
+  assert.equal(standee.classList.contains('drop-over'), false);
   const point = { x: 270, y: 150 };
   await act(() => drag.props(1).move(point));
   assert.ok(standee.classList.contains('drop-over'));
@@ -556,7 +560,7 @@ test('BANG first-person drag uses the standee projection at drop time', async t 
 });
 
 test('BANG first-person equipment hover follows the nearest face within one DOM target', async t => {
-  const { projectedEquipmentFaces } = await vite.ssrLoadModule('/src/games/bang/firstPerson/projection.ts');
+  const { projectedFaces } = await vite.ssrLoadModule('/src/games/bang/firstPerson/projection.ts');
   const { container, root, settle } = await host(t);
   await act(async () => root.render(createElement(GameBoard, {
     game: demoGame, room: demoRoom,
@@ -568,21 +572,21 @@ test('BANG first-person equipment hover follows the nearest face within one DOM 
   for (const [node, depths] of [[barrel, [.2, .8, .8, .2]], [schofield, [.45, .45, .45, .45]]] as const) {
     node.removeAttribute('data-offscreen');
     t.mock.method(node, 'getBoundingClientRect', () => ({ left: 50, top: 100, width: 100, height: 70, right: 150, bottom: 170 }));
-    projectedEquipmentFaces.set(node, [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }]
-      .map((point, index) => ({ ...point, z: depths[index] })));
+    projectedFaces.set(node, [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }]
+      .map((point, index) => ({ ...point, z: depths[index] }))]);
   }
   const move = async (type: string, clientX: number) => {
     await act(() => { schofield.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY: 135 })); });
     await settle();
   };
   await move('pointerover', 75);
-  assert.equal(container.querySelector<HTMLElement>('[data-equipment-hover]')?.dataset.cardId, '63');
+  assert.equal(container.querySelector<HTMLElement>('[data-scene-hover]')?.dataset.cardId, '63');
   assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, 'Barrel');
   await move('pointermove', 125);
-  assert.equal(container.querySelector<HTMLElement>('[data-equipment-hover]')?.dataset.cardId, '74');
+  assert.equal(container.querySelector<HTMLElement>('[data-scene-hover]')?.dataset.cardId, '74');
   assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, 'Schofield');
   await move('pointerout', 160);
-  assert.equal(container.querySelector('[data-equipment-hover]'), null);
+  assert.equal(container.querySelector('[data-scene-hover]'), null);
   assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, undefined);
 });
 

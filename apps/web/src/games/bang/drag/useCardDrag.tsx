@@ -12,7 +12,7 @@ import type { DropRect, DropZone, Point } from './cardDrag';
 import { assetUrl, cardArt } from '../scene/assetMap';
 import { cardFace } from '../cardCatalog';
 import { tableSpring } from '../GameMotion';
-import { nearestProjectedEquipment } from '../firstPerson/projection';
+import { nearestProjectedTarget } from '../firstPerson/projection';
 
 type Flight = { card: CardId; seq: number; from: DropRect; home: DropRect; to: Point; phase: 'pending' | 'rollback' | 'accepted'; requestVersion: number; previousError: string | null };
 export type CardDrag = { active: boolean; start: (home: DropRect) => void; move: (point: Point) => void; end: (point: Point, from: DropRect) => boolean };
@@ -44,14 +44,17 @@ export function useCardDrag({ root, game, draft, locked, ready, requestVersion, 
       const node = root.current.querySelector('[data-scene-target="table"]:not([data-offscreen])') ?? root.current.querySelector('.table-center');
       return node ? dropZoneAt(point, [{ player: null, rect: node.getBoundingClientRect() }]) : null;
     }
+    // HTML panels drawn over the scene win over the projected targets behind them.
+    const panel = root.current.querySelector('.table-center');
+    if (panel && dropZoneAt(point, [{ player: null, rect: panel.getBoundingClientRect() }])) return null;
     // The camera can move during a drag, so read the current projected zones.
     const players = playTargets(game, drag.card).map(player => player.id);
     const affect = isAffect(game, drag.card);
     const nodes = [...root.current.querySelectorAll<HTMLElement>('[data-scene-target][data-player-id]:not([data-offscreen])')]
       .filter(node => players.includes(Number(node.dataset.playerId)) && (affect || node.dataset.cardId === undefined));
-    const nearest = affect ? nearestProjectedEquipment(nodes, point) : null;
+    const nearest = nearestProjectedTarget(nodes, point);
     return dropZoneAt(point, nodes.reverse()
-      .filter(node => node.dataset.cardId === undefined || node === nearest)
+      .filter(node => !node.hasAttribute('data-scene-shape') || node === nearest)
       .sort((a, b) => Number(b.style.getPropertyValue('--scene-depth')) - Number(a.style.getPropertyValue('--scene-depth')))
       .map(node => ({
         player: Number(node.dataset.playerId), rect: node.getBoundingClientRect(),

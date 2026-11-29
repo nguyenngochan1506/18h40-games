@@ -4,7 +4,7 @@ import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { tooltipContent, tooltipPosition } from './tablePolish';
 import { DecodedImage } from '../../shared/SaloonScene';
-import { projectedEquipmentAt } from './firstPerson/projection';
+import { projectedTargetAt } from './firstPerson/projection';
 
 export default function GameTooltip({ root, enabled, dragging }: { root: RefObject<HTMLDivElement | null>; enabled: boolean; dragging: boolean }) {
   const portal = useGamePortal();
@@ -19,25 +19,25 @@ export default function GameTooltip({ root, enabled, dragging }: { root: RefObje
     const stage = root.current;
     if (!stage || !enabled || dragging) { hide(); return; }
     let current: HTMLElement | null = null, dismissed: HTMLElement | null = null;
-    let hoveredEquipment: HTMLElement | null = null;
-    const equipmentLayer = stage.querySelector('.first-person-targets');
+    let hoveredTarget: HTMLElement | null = null;
+    const targetLayer = stage.querySelector('.first-person-targets');
     const find = (node: EventTarget | null) => node instanceof Element ? node.closest<HTMLElement>('[data-tip]') : null;
-    const hoverEquipment = (next: HTMLElement | null) => {
-      if (next === hoveredEquipment) return;
-      if (dismissed === hoveredEquipment) dismissed = null;
-      hoveredEquipment?.removeAttribute('data-equipment-hover');
-      hoveredEquipment = next;
-      hoveredEquipment?.setAttribute('data-equipment-hover', '');
+    const hoverTarget = (next: HTMLElement | null) => {
+      if (next === hoveredTarget) return;
+      if (dismissed === hoveredTarget) dismissed = null;
+      hoveredTarget?.removeAttribute('data-scene-hover');
+      hoveredTarget = next;
+      hoveredTarget?.setAttribute('data-scene-hover', '');
     };
     const enter = (event: Event) => {
       let next = find(event.target);
       if (event.type === 'pointerover' || event.type === 'pointermove') {
-        if (equipmentLayer && next?.matches('.projected-equipment')) {
+        if (targetLayer && next?.matches('[data-scene-shape]')) {
           const { clientX, clientY } = event as MouseEvent;
-          next = projectedEquipmentAt(equipmentLayer, { x: clientX, y: clientY });
-          hoverEquipment(next);
+          next = projectedTargetAt(targetLayer, { x: clientX, y: clientY });
+          hoverTarget(next);
         } else if (event.type === 'pointermove') return;
-        else hoverEquipment(null);
+        else hoverTarget(null);
         if (!next && current?.contains(document.activeElement)) return;
       }
       if (next === current || next === dismissed) return;
@@ -47,10 +47,10 @@ export default function GameTooltip({ root, enabled, dragging }: { root: RefObje
     const leave = (event: Event) => {
       let from = find(event.target);
       const related = (event as MouseEvent).relatedTarget as Node | null;
-      if (event.type === 'pointerout' && from?.matches('.projected-equipment')) {
-        if (find(related)?.matches('.projected-equipment')) return;
-        from = hoveredEquipment;
-        hoverEquipment(null);
+      if (event.type === 'pointerout' && from?.matches('[data-scene-shape]')) {
+        if (find(related)?.matches('[data-scene-shape]')) return;
+        from = hoveredTarget;
+        hoverTarget(null);
       }
       if (from === dismissed && !from?.contains(related)) dismissed = null;
       if (from !== current) return;
@@ -64,14 +64,14 @@ export default function GameTooltip({ root, enabled, dragging }: { root: RefObje
     const dismiss = () => { dismissed = current; current = null; hide(); };
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape' || event.key === 'Enter' || /^[1-9]$/.test(event.key)) dismiss(); };
     stage.addEventListener('pointerover', enter); stage.addEventListener('pointerout', leave);
-    equipmentLayer?.addEventListener('pointermove', enter);
+    targetLayer?.addEventListener('pointermove', enter);
     stage.addEventListener('focusin', enter); stage.addEventListener('focusout', leave);
     stage.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', key, true);
     stage.addEventListener('click', dismiss, true);
     window.addEventListener('resize', dismiss);
     return () => {
       clear(); stage.removeEventListener('pointerover', enter); stage.removeEventListener('pointerout', leave);
-      equipmentLayer?.removeEventListener('pointermove', enter); hoverEquipment(null);
+      targetLayer?.removeEventListener('pointermove', enter); hoverTarget(null);
       stage.removeEventListener('focusin', enter); stage.removeEventListener('focusout', leave);
       stage.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', key, true);
       stage.removeEventListener('click', dismiss, true);

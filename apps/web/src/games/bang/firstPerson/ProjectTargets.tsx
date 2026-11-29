@@ -3,20 +3,20 @@ import { useMemo } from 'react';
 import type { RefObject } from 'react';
 import { Vector3 } from 'three';
 import type { Object3D } from 'three';
-import { projectedBounds, projectedEquipmentFaces } from './projection';
+import { projectedBounds, projectedFaces } from './projection';
 
-export type SceneModels = Map<string, { object: Object3D; width: number; height: number }>;
+export type SceneModels = Map<string, { object: Object3D; width: number; height: number; depth: number }>;
 const quadCorners = [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]];
 
-export function bindSceneTarget(models: SceneModels, key: string, width: number, height: number) {
+export function bindSceneTarget(models: SceneModels, key: string, width: number, height: number, depth = 0) {
   return (object: Object3D | null) => {
-    if (object) models.set(key, { object, width, height });
+    if (object) models.set(key, { object, width, height, depth });
     else models.delete(key);
   };
 }
 
 export default function ProjectTargets({ layer, models }: { layer: RefObject<HTMLDivElement | null>; models: SceneModels }) {
-  const corners = useMemo(() => Array.from({ length: 4 }, () => new Vector3()), []);
+  const [planeCorners, boxCorners] = useMemo(() => [4, 8].map(length => Array.from({ length }, () => new Vector3())), []);
   useFrame(({ camera, size }) => {
     if (!layer.current) return;
     camera.updateMatrixWorld();
@@ -25,9 +25,10 @@ export default function ProjectTargets({ layer, models }: { layer: RefObject<HTM
       let rect = null;
       if (model) {
         model.object.updateWorldMatrix(true, false);
+        const corners = model.depth ? boxCorners : planeCorners;
         corners.forEach((point, index) => {
-          const [x, y] = quadCorners[index];
-          point.set(x * model.width, y * model.height, 0)
+          const [x, y] = quadCorners[index % 4];
+          point.set(x * model.width, y * model.height, (index < 4 ? -.5 : .5) * model.depth)
             .applyMatrix4(model.object.matrixWorld).project(camera);
         });
         rect = projectedBounds(corners, size.width, size.height);
@@ -39,9 +40,9 @@ export default function ProjectTargets({ layer, models }: { layer: RefObject<HTM
       node.style.setProperty('--scene-w', `${rect.width}px`);
       node.style.setProperty('--scene-h', `${rect.height}px`);
       node.style.setProperty('--scene-depth', String(Math.round((1 - rect.depth) * 10000)));
-      if (node.dataset.cardId !== undefined) {
-        projectedEquipmentFaces.set(node, rect.face);
-        node.style.setProperty('--scene-face', `polygon(${rect.face.map(({ x, y }) => `${x * 100}% ${y * 100}%`).join(', ')})`);
+      if (node.hasAttribute('data-scene-shape')) {
+        projectedFaces.set(node, rect.faces);
+        node.style.setProperty('--scene-face', `polygon(${rect.outline.map(({ x, y }) => `${x * 100}% ${y * 100}%`).join(', ')})`);
       }
     }
   });
