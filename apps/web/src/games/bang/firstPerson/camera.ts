@@ -19,3 +19,16 @@ export function tableSeats(count: number) {
     return { angle, x: Math.sin(angle) * seatRadius, z: Math.cos(angle) * seatRadius };
   });
 }
+
+export function followTurnYaw(
+  seat: ReturnType<typeof tableSeats>[number] | undefined,
+  target: ReturnType<typeof tableSeats>[number] | undefined,
+  yaw: number,
+  { allowed, now, lastManual }: { allowed: boolean; now: number; lastManual: number },
+) {
+  if (!allowed || !seat || !target || seat.angle === target.angle || now - lastManual < 4000) return null;
+  const heading = Math.atan2(seat.x - target.x, seat.z - target.z);
+  const offset = (seat.angle - heading) * 180 / Math.PI;
+  const bearing = ((offset % 360 + 540) % 360) - 180;
+  return Math.max(-100, Math.min(100, yaw + Math.max(-35, Math.min(35, bearing - yaw))));
+}
