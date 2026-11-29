@@ -51,6 +51,9 @@
   border: 1px solid #b7e4b0; border-radius: 50%; background: #1d2a1bd9; box-shadow: 0 2px 8px #0009;
 }
 .game-bang .first-person-label > .first-person-speaking svg { width: 22px; height: 22px; }
+.game-bang .first-person-label > .seat-status-muted { animation: none; color: #c9b9a2; border-color: #7d6a55; background: #2a2019d9; }
+.game-bang .first-person-label > .seat-status-offline { animation: none; color: #ff9b86; border-color: #c4553f; background: #3a1712e6; }
+.game-bang .first-person-label > .seat-offline-note { color: #ff9b86; font-weight: 600; }
 .game-bang .player-hud .first-person-speaking { position: absolute; top: 8px; right: 8px; }
 .game-bang .board-scene:has(> .first-person-scene[data-motion-off]) .first-person-speaking { animation: none; }
 @keyframes standee-speaking {

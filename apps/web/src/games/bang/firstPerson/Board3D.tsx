@@ -44,21 +44,28 @@ const arrowLook = {
 const keyboardMove = { w: [.1, 0], s: [-.1, 0], a: [0, -.1], d: [0, .1] } as const;
 const shadowSettings = { type: PCFShadowMap, autoUpdate: false, needsUpdate: true };
 const noSubscription = () => () => {};
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every(id => b.has(id));
 function selectSceneVoice(voice: MemberVoice | undefined) {
-  let previous: { available?: boolean; speakers: ReadonlySet<string> } = { speakers: new Set() };
+  let previous: { available?: boolean; ownMic: boolean; speakers: ReadonlySet<string>; micOn: ReadonlySet<string> } = { ownMic: false, speakers: new Set(), micOn: new Set() };
   return () => {
     const state = voice?.snapshot();
-    const speakers = new Set(state?.speakers);
-    if (previous.available !== state?.available || speakers.size !== previous.speakers.size ||
-        [...speakers].some(id => !previous.speakers.has(id))) previous = { available: state?.available, speakers };
+    const speakers = new Set(state?.speakers), micOn = new Set(state?.micOn), ownMic = state?.mic === 'on';
+    if (previous.available !== state?.available || previous.ownMic !== ownMic || !sameSet(speakers, previous.speakers) || !sameSet(micOn, previous.micOn))
+      previous = { available: state?.available, ownMic, speakers, micOn };
     return previous;
   };
 }
+type SeatStatus = 'offline' | 'speaking' | 'muted';
 const dynamiteSource = 'https://sketchfab.com/3d-models/tnt-dynamite-bundle-stylized-low-poly-game-ready-422881bf69d04437acd3a86748e41a63';
 
 function SpeakingIcon() {
   return <span className="first-person-speaking" role="img" aria-label="Đang nói" title="Đang nói"><VoiceIcon name="audio" /></span>;
 }
+const seatStatusIcon = {
+  speaking: <SpeakingIcon />,
+  muted: <span className="first-person-speaking seat-status-muted" role="img" aria-label="Tắt mic" title="Tắt mic"><VoiceIcon name="muted" /></span>,
+  offline: <span className="first-person-speaking seat-status-offline" role="img" aria-label="Mất kết nối" title="Mất kết nối"><VoiceIcon name="unplugged" /></span>,
+};
 
 function isJailed(player: PublicPlayer) {
   return player.alive && player.in_play.some(id => cardFace(id)?.kind === 'jail');
@@ -176,8 +183,8 @@ function easePose(current: number, target: number, delta: number) {
   return Math.abs(current - target) < .002 ? target : MathUtils.damp(current, target, 12, Math.min(delta, 1 / 30));
 }
 
-function TableSeat({ player, nickname, seat, seatCount, own, turn, speaking, labels, cues, models, tablePresence, handChoice, choiceDone }: {
-  player: PublicPlayer; nickname: string; seat: SeatPosition; seatCount: number; own: boolean; turn: boolean; speaking: boolean; labels: RefObject<HTMLDivElement>; cues: SceneCue[]; models: SceneModels; tablePresence?: TablePresence;
+function TableSeat({ player, nickname, seat, seatCount, own, turn, status, labels, cues, models, tablePresence, handChoice, choiceDone }: {
+  player: PublicPlayer; nickname: string; seat: SeatPosition; seatCount: number; own: boolean; turn: boolean; status?: SeatStatus; labels: RefObject<HTMLDivElement>; cues: SceneCue[]; models: SceneModels; tablePresence?: TablePresence;
   handChoice?: SceneChoice; choiceDone: boolean;
 }) {
   const equipment = orderedEquipment(player.in_play);
@@ -199,6 +206,9 @@ function TableSeat({ player, nickname, seat, seatCount, own, turn, speaking, lab
   };
   const damage = cues.find(cue => cue.kind === 'damage' && cue.to === player.id && cue.playing);
   const eliminated = cues.find(cue => cue.kind === 'eliminate' && cue.to === player.id);
+  const offline = status === 'offline';
+  const invalidateSeat = useThree(state => state.invalidate);
+  useEffect(() => invalidateSeat(), [offline, invalidateSeat]);
   useFrame(({ invalidate }, delta) => {
     if (!standee.current || !pose.current) return;
     const now = performance.now();
@@ -220,7 +230,7 @@ function TableSeat({ player, nickname, seat, seatCount, own, turn, speaking, lab
     for (const material of [face.current, reverse.current]) {
       if (!material) continue;
       material.opacity = 1 - fall * .58;
-      material.color.copy(faceTint).lerp(deadTint, fall).lerp(hitTint, 1 - hit);
+      material.color.copy(faceTint).lerp(deadTint, Math.max(fall, offline ? .6 : 0)).lerp(hitTint, 1 - hit);
     }
     if (frame.current) frame.current.opacity = 1 - fall * .64;
   }, -1);
@@ -243,7 +253,7 @@ function TableSeat({ player, nickname, seat, seatCount, own, turn, speaking, lab
           </group>
         </group>
         <Html ref={label} center portal={labels} calculatePosition={positionLabel} position={[0, player.alive || eliminated ? standeeLabelHeight : 1.52, 0]} zIndexRange={[1, 0]} className="first-person-label">
-          {speaking && <SpeakingIcon />}
+          {status && seatStatusIcon[status]}
           <div className="first-person-seat-name"><strong>{nickname}</strong>{choiceDone && <b className="seat-choice-check" aria-label="Đã chọn">✓</b>}</div>
           <div className="first-person-seat-stats">
             <span className="bullet-icons" role="img" aria-label={`${Math.max(0, player.health)} trên ${player.max_health} máu`}>
@@ -252,6 +262,7 @@ function TableSeat({ player, nickname, seat, seatCount, own, turn, speaking, lab
             <span className="hand-count" aria-label={`${player.hand_count} lá trên tay`}><i aria-hidden="true" />{player.hand_count}</span>
           </div>
           {player.role && <span>{roles[player.role].name}</span>}
+          {offline && <span className="seat-offline-note">Mất kết nối</span>}
         </Html>
       </group>}
       {!own && jailed && <JailCage />}
@@ -276,10 +287,10 @@ function TableSeat({ player, nickname, seat, seatCount, own, turn, speaking, lab
   </group>;
 }
 
-function SaloonTable({ table, seats, positions, viewer, control, labels, cues, models, quality, speakers, tablePresence, jailed, reduced, choices, seatChecks, targetLayer }: {
+function SaloonTable({ table, seats, positions, viewer, control, labels, cues, models, quality, statuses, tablePresence, jailed, reduced, choices, seatChecks, targetLayer }: {
   table: SpectatorView; seats: GameSeat[]; positions: ReadonlyMap<number, SeatPosition>; viewer: number | null;
   control: RefObject<CameraControl>; labels: RefObject<HTMLDivElement>; cues: SceneCue[];
-  models: SceneModels; quality: ReturnType<typeof sceneQuality>; speakers: ReadonlySet<string>; tablePresence?: TablePresence; jailed: boolean; reduced: boolean; choices: SceneChoice[]; seatChecks: ReadonlySet<number>; targetLayer: RefObject<HTMLDivElement | null>;
+  models: SceneModels; quality: ReturnType<typeof sceneQuality>; statuses: ReadonlyMap<string, SeatStatus>; tablePresence?: TablePresence; jailed: boolean; reduced: boolean; choices: SceneChoice[]; seatChecks: ReadonlySet<number>; targetLayer: RefObject<HTMLDivElement | null>;
 }) {
   const own = viewer === null ? undefined : positions.get(viewer);
   const cameraOrigin = own ? playerCameraPosition(own, seats.length) : spectatorCamera;
@@ -341,7 +352,7 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
       const player = table.players.find(player => player.id === seat.player_id);
       const position = positions.get(seat.player_id);
       return player && position && <TableSeat key={seat.player_id} player={player} nickname={seat.nickname} seat={position} seatCount={seats.length}
-        own={seat.player_id === viewer} speaking={speakers.has(seat.member_id)} turn={!table.winner && table.turn.player === player.id} labels={labels} cues={cues} models={models} tablePresence={tablePresence}
+        own={seat.player_id === viewer} status={statuses.get(seat.member_id)} turn={!table.winner && table.turn.player === player.id} labels={labels} cues={cues} models={models} tablePresence={tablePresence}
         handChoice={choices.find(choice => choice.atSeat === player.id && choice.handSlot === undefined)} choiceDone={seatChecks.has(player.id)} />;
     })}
     <group position={[0, tableHeight, 0]} rotation={[0, own?.angle ?? 0, 0]}>
@@ -372,9 +383,9 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
   </>;
 }
 
-function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, effectsEnabled, targets, onContextLost, rotationSpeed, speakers, tablePresence, publishTablePresence, choices, seatChecks }: {
+function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, effectsEnabled, targets, onContextLost, rotationSpeed, statuses, tablePresence, publishTablePresence, choices, seatChecks }: {
   table: SpectatorView; seats: GameSeat[]; viewer: number | null; you: number | null; batch: FxBatch | null;
-  hand: CardId[]; choices: SceneChoice[]; seatChecks: ReadonlySet<number>; setupBatch: FxBatch | null; effectsEnabled: boolean; targets: ReactNode; onContextLost: () => void; rotationSpeed: number; speakers: ReadonlySet<string>; tablePresence?: TablePresence; publishTablePresence?: GameBoardProps['publishTablePresence'];
+  hand: CardId[]; choices: SceneChoice[]; seatChecks: ReadonlySet<number>; setupBatch: FxBatch | null; effectsEnabled: boolean; targets: ReactNode; onContextLost: () => void; rotationSpeed: number; statuses: ReadonlyMap<string, SeatStatus>; tablePresence?: TablePresence; publishTablePresence?: GameBoardProps['publishTablePresence'];
 }) {
   const control = useRef<CameraControl>({ look: centeredLook, follow: null, lastManual: -Infinity });
   const invalidateScene = useRef<(() => void) | null>(null);
@@ -510,7 +521,7 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
             };
           }}>
           <FaceAnisotropy.Provider value={quality.maxAnisotropy}>
-            <SaloonTable table={table} seats={seats} positions={positions} viewer={viewer} control={control} labels={labels} cues={cues} models={models} quality={quality} speakers={speakers} tablePresence={tablePresence} jailed={jailed} reduced={!allowMotion} choices={choices} seatChecks={seatChecks} targetLayer={targetLayer} />
+            <SaloonTable table={table} seats={seats} positions={positions} viewer={viewer} control={control} labels={labels} cues={cues} models={models} quality={quality} statuses={statuses} tablePresence={tablePresence} jailed={jailed} reduced={!allowMotion} choices={choices} seatChecks={seatChecks} targetLayer={targetLayer} />
             {own && viewer === you && <Hud>
               <CameraHand origin={playerCameraPosition(own, seats.length)} hand={hand} cues={cues} models={models} layer={targetLayer} reduced={!allowMotion} jailed={jailed} />
             </Hud>}
@@ -532,9 +543,18 @@ export default function Board3D({ onContextLost, tablePresence, publishTablePres
   const viewer = props.viewer === undefined ? you : props.viewer;
   const getVoice = useMemo(() => selectSceneVoice(props.voice), [props.voice]);
   const voice = useSyncExternalStore(props.voice?.subscribe ?? noSubscription, getVoice);
-  const speakers = useMemo(() => new Set(props.room.members.filter(member => member.online && voice.speakers.has(member.id)).map(member => member.id)),
-    [props.room.members, voice.speakers]);
   const ownMember = props.game.seats.find(seat => seat.player_id === viewer)?.member_id;
+  // Priority: offline > speaking > muted; mic state only when the room has voice.
+  const statuses = useMemo(() => {
+    const voiceOn = !!props.voice && voice.available !== false;
+    return new Map(props.game.seats.flatMap(({ member_id: id }): [string, SeatStatus][] => {
+      const member = props.room.members.find(member => member.id === id);
+      if (!member?.online) return [[id, 'offline']];
+      if (!voiceOn) return [];
+      if (voice.speakers.has(id)) return [[id, 'speaking']];
+      return (id === ownMember ? voice.ownMic : voice.micOn.has(id)) ? [] : [[id, 'muted']];
+    }));
+  }, [props.game.seats, props.room.members, props.voice, voice, ownMember]);
   const unavailableVoice = props.voice ? 'Thoại chưa bật trong phòng' : 'Thoại chỉ có trong phòng thật';
   const roomTools = props.roomTools && voice.available !== false ? props.roomTools
     : <button type="button" className="round-control first-person-voice-off" disabled aria-label={unavailableVoice} title={unavailableVoice}>
@@ -556,9 +576,9 @@ export default function Board3D({ onContextLost, tablePresence, publishTablePres
       }} />
   </div>;
   return <Board {...props} roomTools={roomTools} cameraSettings={cameraSettings}
-    speakingIndicator={ownMember !== undefined && speakers.has(ownMember) && <SpeakingIcon />}
+    speakingIndicator={ownMember !== undefined && statuses.get(ownMember) === 'speaking' && <SpeakingIcon />}
     sceneCredits={<p className="first-person-credit"><a href={dynamiteSource} target="_blank" rel="noopener noreferrer">Mô hình Dynamite: Valykor (CC BY 4.0)</a></p>}
     firstPersonScene={(effectsEnabled, targets, choices, seatChecks) => <FirstPersonScene choices={choices} seatChecks={seatChecks} table={table} seats={props.game.seats}
     viewer={viewer} you={you} hand={hand} batch={props.fxBatch ?? null} setupBatch={props.soundBatch ?? null}
-    effectsEnabled={effectsEnabled} targets={targets} onContextLost={onContextLost} rotationSpeed={rotationSpeed} speakers={speakers} tablePresence={tablePresence} publishTablePresence={publishTablePresence} />} />;
+    effectsEnabled={effectsEnabled} targets={targets} onContextLost={onContextLost} rotationSpeed={rotationSpeed} statuses={statuses} tablePresence={tablePresence} publishTablePresence={publishTablePresence} />} />;
 }
