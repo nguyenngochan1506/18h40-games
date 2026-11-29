@@ -9,6 +9,7 @@ import { backFiles, cardArt } from '../scene/assetMap';
 import PrintedFace from './PrintedFace';
 import { anchorPosition, cueProgress, cueTarget, tableHeight } from './sceneFx';
 import type { SceneCue, ScenePoint, SeatPosition } from './sceneFx';
+import type { SceneModels } from './ProjectTargets';
 
 type OrbMesh = Mesh<BufferGeometry, MeshBasicMaterial>;
 const up = new Vector3(0, 1, 0);
@@ -22,22 +23,31 @@ function useCueFrame(cue: SceneCue, draw: (progress: number) => void) {
   });
 }
 
-function FlyingCard({ cue, from, to }: { cue: SceneCue; from: ScenePoint; to: ScenePoint }) {
+function FlyingCard({ cue, from, to, models }: { cue: SceneCue; from: ScenePoint; to: ScenePoint; models: SceneModels }) {
   const card = useRef<Group>(null);
+  const [source, target, size, rotation] = useMemo(() => [new Vector3(), new Vector3(), new Vector3(), new Quaternion()] as const, []);
   const face = cue.card === undefined ? undefined : cardFace(cue.card);
   const file = face && cue.card !== undefined ? cardArt(cue.card, face.kind) : backFiles.card;
-  const lift = Math.min(.95, Math.hypot(to[0] - from[0], to[2] - from[2]) * .22 + .26);
   useCueFrame(cue, progress => {
     const mesh = card.current;
     if (!mesh) return;
+    const hand = models.get(`hand-${cue.card}`)?.object ?? models.get('hand')?.object;
+    const handFrom = cue.from === 'hand' ? hand : undefined;
+    const handTo = cue.to === 'hand' ? hand : undefined;
+    if (handFrom) handFrom.getWorldPosition(source); else source.set(...from);
+    if (handTo) handTo.getWorldPosition(target); else target.set(...to);
     mesh.visible = progress < 1;
     const arc = Math.sin(Math.PI * progress);
-    mesh.position.set(
-      from[0] + (to[0] - from[0]) * progress,
-      from[1] + (to[1] - from[1]) * progress + lift * arc,
-      from[2] + (to[2] - from[2]) * progress,
-    );
+    const lift = Math.min(.95, Math.hypot(target.x - source.x, target.z - source.z) * .22 + .26);
+    mesh.position.copy(source).lerp(target, progress);
+    mesh.position.y += lift * arc;
     mesh.rotation.set(-Math.PI / 2 + arc * .6, arc * .22, progress * .65);
+    const attached = handFrom ?? handTo;
+    const attachment = handFrom ? (1 - progress) ** 2 : progress ** 2;
+    if (attached) {
+      mesh.quaternion.slerp(attached.getWorldQuaternion(rotation), attachment);
+      mesh.scale.setScalar(1 + (attached.getWorldScale(size).y / .60 - 1) * attachment);
+    }
   });
   return <group ref={card} position={from}>
     <PrintedFace file={file} width={.39} height={.60} />
@@ -126,8 +136,8 @@ function Confetti({ cue, count }: { cue: SceneCue; count: number }) {
   return <instancedMesh ref={pieces} args={[undefined, undefined, count]} frustumCulled={false}><boxGeometry args={[.08, .035, .012]} /><meshBasicMaterial /></instancedMesh>;
 }
 
-export default function GameFx3D({ cues, seats, viewer, labels, confetti }: {
-  cues: SceneCue[]; seats: ReadonlyMap<number, SeatPosition>; viewer: number | null; labels: RefObject<HTMLDivElement>; confetti: number;
+export default function GameFx3D({ cues, seats, viewer, labels, confetti, models }: {
+  cues: SceneCue[]; seats: ReadonlyMap<number, SeatPosition>; viewer: number | null; labels: RefObject<HTMLDivElement>; confetti: number; models: SceneModels;
 }) {
   return <>{cues.filter(cue => cue.playing).map(cue => {
     const from = anchorPosition(cue.from, seats, viewer);
@@ -136,7 +146,7 @@ export default function GameFx3D({ cues, seats, viewer, labels, confetti }: {
       case 'card':
       case 'equip':
       case 'jail':
-        return <FlyingCard key={cue.key} cue={cue} from={from} to={to} />;
+        return <FlyingCard key={cue.key} cue={cue} from={from} to={to} models={models} />;
       case 'shot': return <Shot key={cue.key} cue={cue} from={from} to={to} />;
       case 'win': return <Confetti key={cue.key} cue={cue} count={confetti} />;
       default: {

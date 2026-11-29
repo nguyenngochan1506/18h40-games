@@ -9,6 +9,24 @@ import { projectedBounds, projectedDepthAt } from './projection.ts';
 import { sceneQuality } from './sceneQuality.ts';
 import { demoGame } from '../demo/demo.ts';
 import { selectBoardMode } from './viewMode.ts';
+import { handCardPose, handCardWidth } from './handLayout.ts';
+
+test('3D hand fans around the camera and compresses wide hands', () => {
+  const span = 1.8, aspect = 16 / 9;
+  const center = handCardPose(0, 1, span, aspect);
+  assert.equal(center.x, 0);
+  assert.ok(center.angle === 0);
+  const [left, middle, right] = [0, 2, 4].map(index => handCardPose(index, 5, span, aspect));
+  assert.ok(left.x < middle.x && middle.x < right.x);
+  assert.ok(left.angle > 0 && right.angle < 0 && middle.y > left.y && left.z < right.z);
+  const large = Array.from({ length: 15 }, (_, index) => handCardPose(index, 15, span, aspect));
+  assert.ok(large[1].x - large[0].x < handCardPose(1, 5, span, aspect).x - left.x);
+  assert.ok(large.every(pose => Math.abs(pose.x) + pose.scale * handCardWidth < span * aspect / 2));
+  const hovered = handCardPose(2, 5, span, aspect, 'hover');
+  const picked = handCardPose(2, 5, span, aspect, 'picked');
+  assert.ok(middle.y < hovered.y && hovered.y < picked.y && middle.z < hovered.z && hovered.z < picked.z);
+  assert.ok(picked.scale > middle.scale);
+});
 
 test('first-person drag starts with the right mouse button or one primary touch or pen', () => {
   assert.equal(canRotatePointer({ pointerType: 'mouse', button: 0, isPrimary: true }), false);

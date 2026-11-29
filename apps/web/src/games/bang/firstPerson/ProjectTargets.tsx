@@ -21,9 +21,11 @@ export default function ProjectTargets({ layer, models }: { layer: RefObject<HTM
     if (!layer.current) return;
     camera.updateMatrixWorld();
     for (const node of layer.current.querySelectorAll<HTMLElement>('[data-scene-target]')) {
+      // Motion owns the dragged card until it returns to its projected position.
+      if (node.matches('.projected-hand-card:is(.card-dragging,.card-returning)')) continue;
       const model = models.get(node.dataset.sceneTarget!);
       let rect = null;
-      if (model) {
+      if (model?.object.visible) {
         model.object.updateWorldMatrix(true, false);
         const corners = model.depth ? boxCorners : planeCorners;
         corners.forEach((point, index) => {
@@ -39,7 +41,7 @@ export default function ProjectTargets({ layer, models }: { layer: RefObject<HTM
       node.style.setProperty('--scene-y', `${rect.top}px`);
       node.style.setProperty('--scene-w', `${rect.width}px`);
       node.style.setProperty('--scene-h', `${rect.height}px`);
-      node.style.setProperty('--scene-depth', String(Math.round((1 - rect.depth) * 10000)));
+      node.style.setProperty('--scene-depth', String(Math.round((1 - rect.depth) * 1000000)));
       if (node.hasAttribute('data-scene-shape')) {
         projectedFaces.set(node, rect.faces);
         node.style.setProperty('--scene-face', `polygon(${rect.outline.map(({ x, y }) => `${x * 100}% ${y * 100}%`).join(', ')})`);

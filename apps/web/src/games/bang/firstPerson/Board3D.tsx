@@ -19,10 +19,11 @@ import { cueProgress, equipmentRadius, pileOffset, tableHeight } from './sceneFx
 import type { SceneCue, SeatPosition } from './sceneFx';
 import { useSceneFx } from './useSceneFx';
 import GameFx3D from './GameFx3D';
+import CameraHand from './CameraHand';
 import PrintedFace from './PrintedFace';
 import ProjectTargets, { bindSceneTarget } from './ProjectTargets';
 import type { SceneModels } from './ProjectTargets';
-import { projectedTargetAt } from './projection';
+import ProjectedTargetLayer from './ProjectedTargetLayer';
 import { sceneQuality } from './sceneQuality';
 import './firstPerson.css';
 
@@ -180,6 +181,7 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
   const own = viewer === null ? undefined : positions.get(viewer);
   const cameraOrigin = own ? playerCameraPosition(own, seats.length) : spectatorCamera;
   const explosion = cues.find(cue => cue.kind === 'explosion' && cue.to === viewer && cue.playing);
+  const hasPool = !!table.store_slots || table.waiting?.kind.type === 'pick_hand_slot';
   const [wood] = useState(woodGrain);
   const [felt] = useState(feltTexture);
   return <>
@@ -234,10 +236,19 @@ function SaloonTable({ table, seats, positions, viewer, control, labels, cues, m
       </>}
       {table.discard_count > 0 && <>
         <mesh position={[pileOffset, .017, 0]}><boxGeometry args={[.39, .034, .60]} /><meshStandardMaterial color="#a7845d" /></mesh>
-        <TableCard id={table.discard_top} x={pileOffset} y={.035} />
+        <TableCard id={table.discard_top} x={pileOffset} y={.035} register={bindSceneTarget(models, 'discard', .39, .60)} />
+      </>}
+      {!hasPool && <>
+        <Html center portal={labels} position={[-pileOffset - .46, .14, 0]} className="first-person-label first-person-pile">
+          <span data-animation-region="draw">Bộ rút · {table.draw_count} lá</span>
+        </Html>
+        <Html center portal={labels} position={[pileOffset + .46, .14, 0]} className="first-person-label first-person-pile">
+          <span data-animation-region="discard">Chồng bỏ · {table.discard_count} lá</span>
+          {table.discard_count > 0 && table.discard_top === null && <span>Lá đỉnh giữ kín</span>}
+        </Html>
       </>}
     </group>
-    <GameFx3D cues={cues} seats={positions} viewer={viewer} labels={labels} confetti={quality.confetti} />
+    <GameFx3D cues={cues} seats={positions} viewer={viewer} labels={labels} confetti={quality.confetti} models={models} />
   </>;
 }
 
@@ -286,6 +297,12 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
   }, [canLook, rendererReady, finished, publishTablePresence]);
   const previousTurn = useRef(turn);
   useLayoutEffect(() => { invalidateScene.current?.(); }, [targets]);
+  useLayoutEffect(() => {
+    if (!targetLayer.current || viewer === null || viewer !== you) return;
+    const observer = new MutationObserver(() => invalidateScene.current?.());
+    observer.observe(targetLayer.current, { subtree: true, attributes: true, attributeFilter: ['data-scene-hover', 'class'] });
+    return () => observer.disconnect();
+  }, [viewer, you]);
   useLayoutEffect(() => {
     const camera = control.current;
     if (!allowMotion) camera.follow = null;
@@ -355,19 +372,11 @@ function FirstPersonScene({ table, seats, viewer, you, hand, batch, setupBatch, 
             };
           }}>
           <SaloonTable table={table} seats={seats} positions={positions} viewer={viewer} control={control} labels={labels} cues={cues} models={models} quality={quality} tablePresence={tablePresence} />
+          {viewer !== null && viewer === you && <CameraHand hand={hand} cues={cues} models={models} layer={targetLayer} reduced={!allowMotion} />}
           <ProjectTargets layer={targetLayer} models={models} />
         </Canvas>
       </div>
-      <div className="first-person-targets" ref={targetLayer} role="group" aria-label="Người chơi và trang bị trên bàn"
-        onClickCapture={event => {
-          const button = (event.target as Element).closest('[data-scene-shape]');
-          if (!button || !event.detail) return;
-          const nearest = projectedTargetAt(event.currentTarget, { x: event.clientX, y: event.clientY });
-          if (nearest === button) return;
-          event.stopPropagation();
-          nearest?.focus({ preventScroll: true });
-          nearest?.click();
-        }}>{targets}</div>
+      <ProjectedTargetLayer ref={targetLayer}>{targets}</ProjectedTargetLayer>
     </div>
     {canLook && <button type="button" className="action secondary first-person-reset" onClick={() => {
       manualLook(centeredLook);

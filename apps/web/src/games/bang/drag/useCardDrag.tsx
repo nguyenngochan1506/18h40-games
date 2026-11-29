@@ -40,13 +40,12 @@ export function useCardDrag({ root, game, draft, locked, ready, requestVersion, 
   useEffect(() => { if (!desktop) setFlight(null); if (!desktop || locked || (current.current && current.current.seq !== game.seq)) { current.current = null; setDragging(null); setOver(null); } }, [desktop, locked, game.seq]);
   const findZone = (point: Point, drag: NonNullable<typeof current.current>) => {
     if (!projected || !root.current) return dropZoneAt(point, drag.zones);
+    const panel = root.current.querySelector('.table-center.has-store');
+    if (panel && dropZoneAt(point, [{ player: null, rect: panel.getBoundingClientRect() }])) return null;
     if (dragDestination(game, draft, drag.card, locked) === 'table') {
-      const node = root.current.querySelector('[data-scene-target="table"]:not([data-offscreen])') ?? root.current.querySelector('.table-center');
+      const node = root.current.querySelector('[data-scene-target="table"]:not([data-offscreen])');
       return node ? dropZoneAt(point, [{ player: null, rect: node.getBoundingClientRect() }]) : null;
     }
-    // HTML panels drawn over the scene win over the projected targets behind them.
-    const panel = root.current.querySelector('.table-center');
-    if (panel && dropZoneAt(point, [{ player: null, rect: panel.getBoundingClientRect() }])) return null;
     // The camera can move during a drag, so read the current projected zones.
     const players = playTargets(game, drag.card).map(player => player.id);
     const affect = isAffect(game, drag.card);

@@ -495,10 +495,21 @@ test('BANG first-person HTML overlay can play a targeted card, respond, and end 
   };
   const button = (selector: string) => container.querySelector<HTMLButtonElement>(selector)!;
   const click = async (selector: string) => { await act(async () => button(selector).click()); await settle(); };
+  const key = async (key: string) => {
+    await act(() => container.querySelector('.bang-board')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+    await settle();
+  };
   await render(initial);
   assert.ok(container.querySelector('.first-person-board [data-test-scene]'));
+  assert.equal(container.querySelector('.table-center'), null);
+  assert.equal(container.querySelector('.own-hand .hand-cards'), null);
+  assert.equal(button('[data-scene-target="discard"]').dataset.cardId, String(initial.view.view.table.discard_top));
+  await click('[data-scene-target="discard"]');
+  assert.ok(container.querySelector('.card-detail'));
+  await key('Escape');
   assert.deepEqual([...container.querySelectorAll<HTMLElement>('.projected-equipment[data-card-id="66"]')].map(card => card.dataset.sceneTarget), ['card-1-66', 'card-2-66']);
-  await click('.own-hand .hand-cards [data-card-id="1"]');
+  await click('.projected-hand-card[data-card-id="1"]');
+  assert.equal(button('.projected-hand-card[data-card-id="1"]').getAttribute('aria-pressed'), 'true');
   assert.equal(container.querySelector('.game-arena'), null, 'projected controls replace the seat roster');
   assert.equal(button('[data-scene-player="3"]').disabled, true, 'an eliminated standee cannot be selected');
   await click('button[data-scene-player="1"][aria-label="Nhắm tới Minh trên ghế"]');
@@ -506,13 +517,14 @@ test('BANG first-person HTML overlay can play a targeted card, respond, and end 
   assert.deepEqual(sent, [{ type: 'play', card: 1, target: 1 }]);
 
   await render({ ...initial, seq: initial.seq + 1 });
-  await click('.own-hand .hand-cards [data-card-id="43"]');
+  await click('.projected-hand-card[data-card-id="43"]');
   await click('.projected-equipment[data-player-id="1"][data-card-id="74"]');
   await click('.game-controls [data-primary-action="true"]:not(:disabled)');
   assert.deepEqual(sent.at(-1), { type: 'affect_card', card: 43, target: 1, selection: { in_play: 74 } });
 
   await render({ ...demoGame, seq: initial.seq + 2 });
-  await click('.own-hand .hand-cards [data-card-id="26"]');
+  await key('2');
+  assert.equal(button('.projected-hand-card[data-card-id="26"]').getAttribute('aria-pressed'), 'true');
   await click('.game-controls [data-primary-action="true"]:not(:disabled)');
   assert.deepEqual(sent.at(-1), { type: 'respond', pending_id: 12, card: 26 });
   await click('button[aria-label="Mở nhật ký"]');
@@ -520,8 +532,65 @@ test('BANG first-person HTML overlay can play a targeted card, respond, and end 
 
   const table = { ...initial.view.view.table, winner: 'outlaws' } as const;
   await render({ ...demoGame, seq: initial.seq + 3, view: { perspective: 'spectator', view: table } });
+  assert.equal(container.querySelector('.projected-hand-card'), null);
   await click('.game-result button.action');
   assert.equal(ended, true);
+});
+
+test('BANG first-person discard keeps the pressed hand card at a fractional overlap', async t => {
+  const { container, root, settle } = await host(t);
+  const { default: ProjectedTargetLayer } = await vite.ssrLoadModule('/src/games/bang/firstPerson/ProjectedTargetLayer.tsx');
+  const { projectedFaces, projectedTargetAt } = await vite.ssrLoadModule('/src/games/bang/firstPerson/projection.ts');
+  const game = structuredClone(demoGame);
+  assert.equal(game.view.perspective, 'player');
+  const hand = [1, 26, 37, 43, 51, 2, 3, 4, 5, 6, 7, 8, 9];
+  game.view.view.hand = hand;
+  game.view.view.table.turn.player = 0;
+  game.view.view.table.waiting = { player: 0, pending_id: null, kind: { type: 'turn' } };
+  const sent: Action[] = [];
+  await act(async () => root.render(createElement(GameBoard, {
+    game, room: demoRoom, sendAction: action => sent.push(action),
+    firstPersonScene: (_enabled, targets) => createElement(ProjectedTargetLayer, null, targets),
+  })));
+  await settle();
+
+  const board = container.querySelector('.bang-board')!;
+  const layer = container.querySelector('.first-person-targets')!;
+  const cards = [...layer.querySelectorAll<HTMLButtonElement>('.projected-hand-card')];
+  const sixth = cards[5], seventh = cards[6];
+  for (const [card, left, depth] of [[sixth, 640, .7], [seventh, 658.25, .4]] as const) {
+    card.removeAttribute('data-offscreen');
+    t.mock.method(card, 'getBoundingClientRect', () => ({ left, top: 580, width: 32, height: 70 }));
+    projectedFaces.set(card, [[{ x: 0, y: 0, z: depth }, { x: 1, y: 0, z: depth }, { x: 1, y: 1, z: depth }, { x: 0, y: 1, z: depth }]]);
+  }
+  const key = (key: string) => act(() => board.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+  const picked = () => cards.filter(card => card.getAttribute('aria-pressed') === 'true').map(card => Number(card.dataset.cardId));
+  await key('Enter');
+  for (const index of [1, 2, 3, 4, 5, 6]) await key(String(index));
+  assert.deepEqual(picked(), hand.slice(0, 6));
+  assert.equal(projectedTargetAt(layer, { x: 658.5, y: 589.5 }), seventh);
+  assert.equal(projectedTargetAt(layer, { x: 658, y: 589 }), sixth);
+
+  const press = { bubbles: true, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 658.5, clientY: 589.5 };
+  const click = { bubbles: true, button: 0, detail: 1, pointerId: 1, pointerType: 'mouse', clientX: 658, clientY: 589 };
+  const Pointer = dom.PointerEvent as unknown as typeof PointerEvent;
+  const clickAtBoundary = async (card: HTMLButtonElement) => {
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      await act(() => card.dispatchEvent(new Pointer(type, type === 'click' ? click : press)));
+    }
+  };
+  await clickAtBoundary(seventh);
+  assert.deepEqual(picked(), hand.slice(0, 7));
+
+  // The DOM's stacking order can also disagree with the depth at the pressed pixel.
+  await clickAtBoundary(sixth);
+  assert.deepEqual(picked(), hand.slice(0, 6));
+  await key('7');
+  await key('8');
+  await key('9');
+  await act(() => cards[9].click());
+  await key('Enter');
+  assert.deepEqual(sent, [{ type: 'end_turn', discard: hand.slice(0, 10) }]);
 });
 
 test('BANG first-person drag uses the standee projection at drop time', async t => {
@@ -545,9 +614,12 @@ test('BANG first-person drag uses the standee projection at drop time', async t 
   standee.removeAttribute('data-offscreen');
   projectedFaces.set(standee, [[{ x: .12, y: 0, z: .4 }, { x: 1, y: .1, z: .4 }, { x: .88, y: 1, z: .4 }, { x: 0, y: .9, z: .4 }]]);
   const home = { x: 80, y: 650, width: 48, height: 80 };
+  const card = container.querySelector<HTMLElement>('.projected-hand-card[data-card-id="1"]')!;
+  assert.ok(card.classList.contains('can-drag'));
+  t.mock.method(card, 'getBoundingClientRect', () => home);
   let rect = { x: 100, y: 130, width: 80, height: 100 };
   t.mock.method(standee, 'getBoundingClientRect', () => ({ ...rect, left: rect.x, top: rect.y }));
-  await act(() => drag.props(1).start(home));
+  await act(() => drag.props(Number(card.dataset.cardId)).start(card.getBoundingClientRect()));
   assert.ok(standee.classList.contains('drop-ready'));
   rect = { ...rect, x: 240 };
   await act(() => drag.props(1).move({ x: 241, y: 131 }));
@@ -557,6 +629,17 @@ test('BANG first-person drag uses the standee projection at drop time', async t 
   assert.ok(standee.classList.contains('drop-over'));
   await act(() => { assert.ok(drag.props(1).end(point, home)); });
   assert.deepEqual(sent, [{ type: 'play', card: 1, target: 1 }]);
+  const table = container.querySelector<HTMLElement>('[data-scene-target="table"]')!;
+  table.removeAttribute('data-offscreen');
+  t.mock.method(table, 'getBoundingClientRect', () => ({ x: 400, y: 200, width: 140, height: 100 }));
+  const beer = container.querySelector<HTMLElement>('.projected-hand-card[data-card-id="37"]')!;
+  assert.ok(beer.classList.contains('can-drag'));
+  const tablePoint = { x: 450, y: 250 };
+  await act(() => drag.props(37).start(home));
+  await act(() => drag.props(37).move(tablePoint));
+  assert.ok(table.classList.contains('drop-over'));
+  await act(() => { assert.ok(drag.props(37).end(tablePoint, home)); });
+  assert.deepEqual(sent.at(-1), { type: 'play', card: 37, target: null });
 });
 
 test('BANG first-person equipment hover follows the nearest face within one DOM target', async t => {
