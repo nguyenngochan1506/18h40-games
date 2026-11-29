@@ -23,6 +23,7 @@ function Board(props: GameBoardProps) {
   const first = sync.frames[0];
   const [state, setState] = useState(() => first?.reset ? receiveFrame(initialBangState, first, sync.viewer) : initialBangState);
   const seen = useRef<number | null>(first?.reset ? first.id : null);
+  const seenSoundBatch = useRef<number | null>(null);
   const frame = sync.frames[0];
   const [boardRequestVersion, setBoardRequestVersion] = useState(props.requestVersion);
   // A pong can arrive before the queued snapshots have reached the rendered board.
@@ -51,7 +52,7 @@ function Board(props: GameBoardProps) {
   if (!game || !ready) return loading;
   const over = !!selectGameView(game.view).table.winner;
   const boardProps: ComponentProps<typeof RawBoard> = {
-    game, room, log: state.log, fxBatch: state.fxBatch, soundBatch: state.soundBatch, viewer: sync.viewer,
+    game, room, log: state.log, fxBatch: state.fxBatch, soundBatch: state.soundBatch, seenSoundBatch, viewer: sync.viewer,
     disabled: props.disabled || sync.frames.length > 0, pending: props.pending, requestVersion: boardRequestVersion,
     actionError: props.actionError, fxEnabled: props.fxEnabled, sendAction: payload => props.sendAction({ game: 'bang', payload }),
     endGame: props.endGame, leaveRoom: props.leaveRoom, roomTools: props.roomTools, voice: props.voice,

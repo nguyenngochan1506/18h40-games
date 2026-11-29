@@ -23,6 +23,7 @@
   pointer-events: none;
 }
 .game-bang .first-person-label > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-bang .first-person-fx-label { padding: 3px 8px; border: 1px solid #e5ad59; border-radius: 4px; background: #321f16; color: #ffe4ab; font: 700 13px/1.4 system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
 .game-bang .first-person-board .board-heading h2 { font-size: 32px; }
 .game-bang .first-person-board .turn-banner-slot { top: 100px; }
 .game-bang .first-person-board .turn-banner { animation: none; }

@@ -13,7 +13,7 @@ import type { MemberVoice } from '../../shared/MemberList';
 import { cardFlight, handPose } from './tableMotion';
 import { equipmentFan, equipmentLabel, equipmentPose, jailTurnsLabel, ownEquipmentWidth, equipmentStatus } from './equipment';
 import type { EquipmentPose } from './equipment';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { Action, CardId, CardKind, PublicPlayer, RoomView, SpectatorView } from '../../generated/protocol';
 import type { BangSnapshot as GameSnapshot } from './types.ts';
 import { assetUrl, sceneFiles, landscapeScenes, seatActorFile, backFiles, cardFiles, cardArt, characterFiles, roleFiles, fxFiles } from './scene/assetMap';
@@ -179,7 +179,7 @@ function Seat({ player, nickname, own, turn, waiting, presence, inspect, inspect
   </article>;
 }
 
-function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch = null, soundBatch = fxBatch, fxEnabled = true, ambientEnabled = true, viewer = game.view.perspective === 'player' ? game.view.view.you : null, endGame, leaveRoom, roomMenu, roomTools, voice, pending = false, requestVersion = 0, actionError = null, firstPersonScene, notice }: { game: GameSnapshot; room: RoomView; disabled?: boolean; pending?: boolean; requestVersion?: number; actionError?: string | null; sendAction?: (action: Action) => void; log?: LogEntry[]; fxBatch?: FxBatch | null; soundBatch?: FxBatch | null; fxEnabled?: boolean; ambientEnabled?: boolean; viewer?: number | null; endGame?: () => void; leaveRoom?: () => void; roomMenu?: ReactNode; roomTools?: ReactNode; voice?: MemberVoice; firstPersonScene?: ReactNode; notice?: string }) {
+function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch = null, soundBatch = fxBatch, seenSoundBatch, fxEnabled = true, ambientEnabled = true, viewer = game.view.perspective === 'player' ? game.view.view.you : null, endGame, leaveRoom, roomMenu, roomTools, voice, pending = false, requestVersion = 0, actionError = null, firstPersonScene, notice }: { game: GameSnapshot; room: RoomView; disabled?: boolean; pending?: boolean; requestVersion?: number; actionError?: string | null; sendAction?: (action: Action) => void; log?: LogEntry[]; fxBatch?: FxBatch | null; soundBatch?: FxBatch | null; seenSoundBatch?: RefObject<number | null>; fxEnabled?: boolean; ambientEnabled?: boolean; viewer?: number | null; endGame?: () => void; leaveRoom?: () => void; roomMenu?: ReactNode; roomTools?: ReactNode; voice?: MemberVoice; firstPersonScene?: (effectsEnabled: boolean) => ReactNode; notice?: string }) {
   const { table, you, hand, choices } = selectGameView(game.view);
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   useEffect(() => {
@@ -326,7 +326,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
     {!firstPerson && (stage ? <><DecodedImage className="scene-backdrop" src={landscapeScenes[table.players.length as keyof typeof landscapeScenes]} /><div className="scene-light" aria-hidden="true" /></> : <div className="saloon-scene" aria-hidden="true"><img className="saloon-room" src={sceneFiles.background} alt="" decoding="async" /><div className="saloon-vignette" /></div>)}
     {notice && <p className="board-render-notice" role="status">{notice}</p>}
     <header className="board-heading"><p className="game-eyebrow">Phòng {room.code} · {table.players.length} người</p><h2 data-scene-title tabIndex={-1}>BANG!</h2><span className="view-label">{you === null ? 'Góc nhìn khán giả' : 'Miền Tây chờ bạn'}</span></header>
-    {firstPersonScene}
+    {firstPersonScene?.(fxEnabled && effectsEnabled)}
     {(() => {
       const banner = turnBanner(table, new Map(game.seats.map(seat => [seat.player_id, seat.nickname])), viewer ?? null);
       const deadline = banner ? game.clockDeadline : undefined;
@@ -347,7 +347,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
       </div>}
     </div>
     <nav className="table-tools" aria-label="Công cụ bàn chơi">{roomTools}<span className="icon-hint"><button type="button" className="round-control" aria-label="Mở nhật ký" aria-describedby={journalTip} aria-expanded={journalOpen} aria-controls="table-journal" ref={journalButton} onClick={toggleJournal}><Icon name="log" /></button><span className="icon-hint-text" id={journalTip} role="tooltip">Mở nhật ký</span></span><button type="button" className="round-control" popoverTarget="room-menu" title="Cài đặt phòng" aria-label="Cài đặt phòng"><Icon name="gear" /></button></nav>
-    <RoomMenu><SoundControls />{shortcuts && <section className="shortcut-help" aria-label="Phím tắt"><h3>Phím tắt</h3><p><kbd>1–9</kbd> Chọn hoặc xem lá tương ứng trên tay</p><p><kbd>Enter</kbd> Xác nhận hành động đang sẵn sàng</p><p><kbd>Esc</kbd> Hủy chọn hoặc đóng bảng đang xem</p><p><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> Chuyển giữa các thao tác</p>{firstPerson && <p>Giữ chuột phải và kéo để nhìn quanh · <kbd>←→↑↓</kbd> xoay góc nhìn</p>}</section>}{stage && <button type="button" className="action secondary" aria-pressed={effectsEnabled} onClick={() => setEffectsEnabled(!effectsEnabled)}>{effectsEnabled ? 'Tắt hiệu ứng' : 'Bật hiệu ứng'}</button>}{roomMenu ?? <><h3>Phòng {room.code}</h3><a className="action secondary" href="/">Về phòng</a></>}</RoomMenu>
+    <RoomMenu><SoundControls />{shortcuts && <section className="shortcut-help" aria-label="Phím tắt"><h3>Phím tắt</h3><p><kbd>1–9</kbd> Chọn hoặc xem lá tương ứng trên tay</p><p><kbd>Enter</kbd> Xác nhận hành động đang sẵn sàng</p><p><kbd>Esc</kbd> Hủy chọn hoặc đóng bảng đang xem</p><p><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> Chuyển giữa các thao tác</p>{firstPerson && <p>Giữ chuột phải và kéo để nhìn quanh · <kbd>←→↑↓</kbd> xoay góc nhìn</p>}</section>}{shortcuts && <button type="button" className="action secondary" aria-pressed={effectsEnabled} onClick={() => setEffectsEnabled(!effectsEnabled)}>{effectsEnabled ? 'Tắt hiệu ứng' : 'Bật hiệu ứng'}</button>}{roomMenu ?? <><h3>Phòng {room.code}</h3><a className="action secondary" href="/">Về phòng</a></>}</RoomMenu>
     <AnimatePresence initial={false}>{!table.winner && <MotionPanel key={status} className="game-wait" role="status"><span aria-hidden="true">✦</span><p>{status}</p></MotionPanel>}</AnimatePresence>
     <div className="table-stage">
       {!stage && !firstPerson && <img className="wooden-table" src={sceneFiles.table} alt="" aria-hidden="true" decoding="async" />}
@@ -393,7 +393,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
     <GameTooltip key={game.seq} root={sceneRef} enabled={shortcuts} dragging={drag.dragging !== null} />
     {pending && <m.span className="request-pending" data-ui-motion="pending" role="status" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .1, duration: .1 }}>Đang chờ máy chủ…</m.span>}
     <GameDeal root={sceneRef} batch={soundBatch} players={table.players} you={you} hand={hand} enabled={!!stage && fxEnabled} ownTurn={you !== null && table.waiting?.player === you} />
-    <GameSound batch={soundBatch} ctx={{ players: table.players, seats: game.seats, you, waiting: table.waiting }} enabled={fxEnabled} />
+    <GameSound batch={soundBatch} seenBatch={seenSoundBatch} ctx={{ players: table.players, seats: game.seats, you, waiting: table.waiting }} enabled={fxEnabled} />
     {stage && <GameFx batch={fxBatch} ctx={{ players: table.players, seats: game.seats, you, waiting: table.waiting }} enabled={fxEnabled && effectsEnabled} width={stage.width} height={stage.height} ambientEnabled={ambientEnabled && !table.winner} />}
     <m.div id="table-journal" data-ui-motion="journal-layout" layout={stage ? "position" : false} layoutDependency={journalOpen} transition={tableSpring}><AnimatePresence initial={false} mode="popLayout"><GameLog key={journalOpen ? 'expanded' : 'compact'} entries={log} scrollState={journalScroll} expanded={journalOpen} onToggle={toggleJournal} /></AnimatePresence></m.div>
     <AnimatePresence>{table.winner && <MotionPanel key="result" className="result-overlay"><Suspense fallback={<p role="status">Đang tải kết quả…</p>}><GameResult game={game} room={room} viewer={viewer} disabled={disabled} endGame={endGame} leaveRoom={leaveRoom} /></Suspense></MotionPanel>}</AnimatePresence>

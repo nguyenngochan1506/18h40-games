@@ -487,7 +487,7 @@ test('BANG first-person HTML overlay can play a targeted card, respond, and end 
   const render = async (game: BangSnapshot) => {
     await act(async () => root.render(createElement(GameBoard, {
       game, room: demoRoom, sendAction: action => sent.push(action),
-      endGame: () => { ended = true; }, firstPersonScene: createElement('div', { 'data-test-scene': '' }),
+      endGame: () => { ended = true; }, firstPersonScene: () => createElement('div', { 'data-test-scene': '' }),
     })));
     await settle();
   };
