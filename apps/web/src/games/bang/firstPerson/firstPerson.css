@@ -23,6 +23,56 @@
   pointer-events: none;
 }
 .game-bang .first-person-label > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-bang .first-person-targets { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.game-bang .first-person-board :is(.projected-target, .projected-table) {
+  position: absolute;
+  left: var(--scene-x);
+  top: var(--scene-y);
+  width: var(--scene-w, 1px);
+  height: var(--scene-h, 1px);
+  z-index: var(--scene-depth, 0);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+}
+.game-bang .first-person-board .projected-target { pointer-events: auto; }
+.game-bang .first-person-board .projected-target:disabled { pointer-events: none; }
+.game-bang .first-person-board .projected-target.is-dimmed { background: #1b120c77; }
+.game-bang .first-person-board .projected-equipment:not([data-offscreen]) { clip-path: var(--scene-face); }
+.game-bang .first-person-board .projected-equipment:not([data-offscreen]):is([data-equipment-hover], :focus-visible, [aria-pressed="true"]) { background: #f4b34a44; }
+.game-bang .first-person-board :is(.projected-target:hover:not(:disabled, .projected-equipment), .projected-equipment[data-equipment-hover], .scene-actor[aria-pressed], .projected-target[aria-pressed="true"], .first-person-targets .drop-ready) {
+  border-color: #eac675;
+  box-shadow: inset 0 0 16px #f4b34a66, 0 0 13px #ecbd6a99;
+}
+.game-bang .first-person-board .first-person-targets .drop-over {
+  border: 2px solid #fff0b0;
+  box-shadow: inset 0 0 22px #ffce6b9c, 0 0 20px #fff0b0;
+}
+.game-bang .first-person-board :is(.projected-target, .projected-table)[data-offscreen] {
+  left: auto;
+  top: 132px;
+  right: 16px;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.game-bang .first-person-board .projected-target[data-offscreen]:focus-visible,
+.game-bang .first-person-board .projected-target.projected-self:not([data-offscreen]) {
+  width: max-content;
+  height: auto;
+  padding: 5px 8px;
+  clip-path: none;
+  border-color: #c79d53;
+  background: #2c1e14;
+  color: #ffe6ac;
+  font: 600 13px/1.4 system-ui, sans-serif;
+}
+.game-bang .first-person-board .projected-target:is([data-offscreen]:focus-visible, .projected-self:not([data-offscreen]))::after { content: attr(aria-label); }
+.game-bang .first-person-board .hand-tray:has(.card-dragging, .card-returning) { z-index: 30; }
+.game-bang .first-person-board .hand-cards:has(.card-dragging, .card-returning) { overflow: visible; }
+.game-bang .first-person-board.is-dragging :is(.decision-overlay, .card-detail) { opacity: .3; pointer-events: none; }
 .game-bang .first-person-fx-label { padding: 3px 8px; border: 1px solid #e5ad59; border-radius: 4px; background: #321f16; color: #ffe4ab; font: 700 13px/1.4 system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
 .game-bang .first-person-board .board-heading h2 { font-size: 32px; }
 .game-bang .first-person-board .turn-banner-slot { top: 100px; }
@@ -47,53 +97,6 @@
   overflow: auto;
 }
 .game-bang .first-person-board .store-pool > small { display: none; }
-.game-bang .first-person-board .game-arena {
-  position: absolute;
-  z-index: 4;
-  inset: 112px 12px auto auto;
-  width: var(--side-width);
-  max-height: calc(100% - 128px);
-  overflow: auto;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  padding: 6px;
-  background: #21160fed;
-  border: 1px solid #674a32;
-  border-radius: 5px;
-}
-.game-bang .first-person-board .seat-position {
-  position: relative;
-  inset: auto;
-  transform: none;
-  width: auto;
-  min-width: 0;
-  border: 1px solid #674a32;
-  border-radius: 4px;
-}
-.game-bang .first-person-board .seat-person { height: auto; min-height: 44px; padding: 4px; }
-.game-bang .first-person-board .seat-card-row { gap: 4px; transform: none; }
-.game-bang .first-person-board .character-tile { width: 24px; border-width: 1px; }
-.game-bang .first-person-board .role-tile { width: 19px; border-width: 1px; }
-.game-bang .first-person-board .role-question b { font-size: 14px; }
-.game-bang .first-person-board .sheriff-stamp,
-.game-bang .first-person-board .hand-count i,
-.game-bang .first-person-board .game-seat .bullet-icons,
-.game-bang .first-person-board .game-seat .range-hint { display: none; }
-.game-bang .first-person-board .hand-count { top: 2px; right: 3px; }
-.game-bang .first-person-board .name-ribbon { width: 100%; padding: 2px; clip-path: none; }
-.game-bang .first-person-board .own-seat .name-ribbon { display: block; }
-.game-bang .first-person-board .name-ribbon strong { font: 600 12px/1.2 system-ui, sans-serif; }
-.game-bang .first-person-board .game-seat .life-count { display: block; }
-.game-bang .first-person-board .game-seat .in-play {
-  position: static;
-  transform: none;
-  width: 100%;
-  max-width: none;
-  justify-content: safe center;
-}
-.game-bang .first-person-board .game-seat .in-play:empty { display: none; }
-.game-bang .first-person-board .game-seat .in-play .game-card { width: 44px; }
 .game-bang .first-person-board .own-identity { inset: auto auto 12px 12px; width: var(--side-width); min-height: 128px; max-height: 155px; overflow: hidden auto; scrollbar-width: thin; }
 .game-bang .first-person-board .role-medallion { width: 64px; height: 64px; }
 .game-bang .first-person-board .role-medallion svg { inset: 6px; width: 44px; }
@@ -126,7 +129,6 @@
 
 @media (max-width: 899px) {
   .game-bang .first-person-board { --side-width: 132px; --hand-height: 130px; height: max(780px, 100svh); }
-  .game-bang .first-person-board .game-arena { grid-template-columns: minmax(0, 1fr); max-height: 46%; }
   .game-bang .first-person-board .table-center.has-store { width: min(420px, calc(100% - 24px)); }
   .game-bang .first-person-board .game-wait { top: 122px; white-space: normal; }
   .game-bang .first-person-board .hand-tray { width: calc(100% - var(--side-width) - 32px); right: 12px; left: auto; transform: none; }

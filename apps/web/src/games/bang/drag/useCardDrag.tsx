@@ -6,17 +6,18 @@ import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import type { Action, CardId } from '../../../generated/protocol';
 import type { BangSnapshot as GameSnapshot } from '../types.ts';
 import type { ActionDraft } from '../actions';
-import { playTargets } from '../actions';
+import { isAffect, playTargets } from '../actions';
 import { dragDestination, dropAction, dropZoneAt, settleDrop } from './cardDrag';
 import type { DropRect, DropZone, Point } from './cardDrag';
 import { assetUrl, cardArt } from '../scene/assetMap';
 import { cardFace } from '../cardCatalog';
 import { tableSpring } from '../GameMotion';
+import { nearestProjectedEquipment } from '../firstPerson/projection';
 
 type Flight = { card: CardId; seq: number; from: DropRect; home: DropRect; to: Point; phase: 'pending' | 'rollback' | 'accepted'; requestVersion: number; previousError: string | null };
 export type CardDrag = { active: boolean; start: (home: DropRect) => void; move: (point: Point) => void; end: (point: Point, from: DropRect) => boolean };
-export function useCardDrag({ root, game, draft, locked, ready, requestVersion, error, desktop, setDraft, send, clearDetail }: {
-  root: RefObject<HTMLDivElement | null>; game: GameSnapshot; draft: ActionDraft; locked: boolean; ready: boolean; requestVersion: number; error: string | null; desktop: boolean;
+export function useCardDrag({ root, game, draft, locked, ready, requestVersion, error, desktop, projected = false, setDraft, send, clearDetail }: {
+  root: RefObject<HTMLDivElement | null>; game: GameSnapshot; draft: ActionDraft; locked: boolean; ready: boolean; requestVersion: number; error: string | null; desktop: boolean; projected?: boolean;
   setDraft: (draft: ActionDraft) => void; send: (action: Action) => void; clearDetail: () => void;
 }) {
   const portal = useGamePortal();
@@ -37,6 +38,26 @@ export function useCardDrag({ root, game, draft, locked, ready, requestVersion, 
     return () => { window.removeEventListener('resize', resize); window.removeEventListener('blur', cancel); document.removeEventListener('visibilitychange', hidden); document.removeEventListener('keydown', escape); };
   }, []);
   useEffect(() => { if (!desktop) setFlight(null); if (!desktop || locked || (current.current && current.current.seq !== game.seq)) { current.current = null; setDragging(null); setOver(null); } }, [desktop, locked, game.seq]);
+  const findZone = (point: Point, drag: NonNullable<typeof current.current>) => {
+    if (!projected || !root.current) return dropZoneAt(point, drag.zones);
+    if (dragDestination(game, draft, drag.card, locked) === 'table') {
+      const node = root.current.querySelector('[data-scene-target="table"]:not([data-offscreen])') ?? root.current.querySelector('.table-center');
+      return node ? dropZoneAt(point, [{ player: null, rect: node.getBoundingClientRect() }]) : null;
+    }
+    // The camera can move during a drag, so read the current projected zones.
+    const players = playTargets(game, drag.card).map(player => player.id);
+    const affect = isAffect(game, drag.card);
+    const nodes = [...root.current.querySelectorAll<HTMLElement>('[data-scene-target][data-player-id]:not([data-offscreen])')]
+      .filter(node => players.includes(Number(node.dataset.playerId)) && (affect || node.dataset.cardId === undefined));
+    const nearest = affect ? nearestProjectedEquipment(nodes, point) : null;
+    return dropZoneAt(point, nodes.reverse()
+      .filter(node => node.dataset.cardId === undefined || node === nearest)
+      .sort((a, b) => Number(b.style.getPropertyValue('--scene-depth')) - Number(a.style.getPropertyValue('--scene-depth')))
+      .map(node => ({
+        player: Number(node.dataset.playerId), rect: node.getBoundingClientRect(),
+        selection: node.dataset.cardId === undefined ? undefined : { in_play: Number(node.dataset.cardId) },
+      })));
+  };
   const props = (card: CardId): CardDrag => ({
     active: dragging === card,
     start(home) {
@@ -44,7 +65,7 @@ export function useCardDrag({ root, game, draft, locked, ready, requestVersion, 
       const destination = dragDestination(game, draft, card, locked);
       if (!destination) return;
       const zones: DropZone[] = [];
-      if (destination === 'player') {
+      if (!projected && destination === 'player') {
         const players = playTargets(game, card).map(p => p.id);
         for (const node of root.current.querySelectorAll<HTMLElement>('[data-player-id] .seat-person')) {
           const player = Number(node.closest<HTMLElement>('[data-player-id]')?.dataset.playerId);
@@ -60,14 +81,14 @@ export function useCardDrag({ root, game, draft, locked, ready, requestVersion, 
           if (players.includes(player)) zones.push({ player, rect: node.getBoundingClientRect() });
         }
       }
-      else { const table = root.current.querySelector('.table-center'); if (table) zones.push({ player: null, rect: table.getBoundingClientRect() }); }
+      else if (!projected) { const table = root.current.querySelector('.table-center'); if (table) zones.push({ player: null, rect: table.getBoundingClientRect() }); }
       setFlight(null); current.current = { card, seq: game.seq, home, zones }; setDragging(card); clearDetail();
     },
-    move(point) { const zone = current.current ? dropZoneAt(point, current.current.zones) : null; setOver(zone ? zone.player ?? 'table' : null); },
+    move(point) { const zone = current.current ? findZone(point, current.current) : null; setOver(zone ? zone.player ?? 'table' : null); },
     end(point, from) {
       const drag = current.current; current.current = null; setDragging(null); setOver(null);
       if (!drag || drag.card !== card || drag.seq !== game.seq) return false;
-      const zone = dropZoneAt(point, drag.zones), result = dropAction(game, draft, card, zone, locked);
+      const zone = findZone(point, drag), result = dropAction(game, draft, card, zone, locked);
       if (!result || !zone) return false;
       setDraft(result.draft); clearDetail();
       if (result.action) {

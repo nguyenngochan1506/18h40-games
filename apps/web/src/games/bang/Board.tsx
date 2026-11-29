@@ -11,7 +11,7 @@ import { DecodedImage } from '../../shared/SaloonScene';
 import MemberList from '../../shared/MemberList';
 import type { MemberVoice } from '../../shared/MemberList';
 import { cardFlight, handPose } from './tableMotion';
-import { equipmentFan, equipmentLabel, equipmentPose, jailTurnsLabel, ownEquipmentWidth, equipmentStatus } from './equipment';
+import { orderedEquipment, equipmentFan, equipmentLabel, equipmentPose, jailTurnsLabel, ownEquipmentWidth, equipmentStatus } from './equipment';
 import type { EquipmentPose } from './equipment';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { Action, CardId, CardKind, PublicPlayer, RoomView, SpectatorView } from '../../generated/protocol';
@@ -179,7 +179,7 @@ function Seat({ player, nickname, own, turn, waiting, presence, inspect, inspect
   </article>;
 }
 
-function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch = null, soundBatch = fxBatch, seenSoundBatch, fxEnabled = true, ambientEnabled = true, viewer = game.view.perspective === 'player' ? game.view.view.you : null, endGame, leaveRoom, roomMenu, roomTools, voice, pending = false, requestVersion = 0, actionError = null, firstPersonScene, notice }: { game: GameSnapshot; room: RoomView; disabled?: boolean; pending?: boolean; requestVersion?: number; actionError?: string | null; sendAction?: (action: Action) => void; log?: LogEntry[]; fxBatch?: FxBatch | null; soundBatch?: FxBatch | null; seenSoundBatch?: RefObject<number | null>; fxEnabled?: boolean; ambientEnabled?: boolean; viewer?: number | null; endGame?: () => void; leaveRoom?: () => void; roomMenu?: ReactNode; roomTools?: ReactNode; voice?: MemberVoice; firstPersonScene?: (effectsEnabled: boolean) => ReactNode; notice?: string }) {
+function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch = null, soundBatch = fxBatch, seenSoundBatch, fxEnabled = true, ambientEnabled = true, viewer = game.view.perspective === 'player' ? game.view.view.you : null, endGame, leaveRoom, roomMenu, roomTools, voice, pending = false, requestVersion = 0, actionError = null, firstPersonScene, notice }: { game: GameSnapshot; room: RoomView; disabled?: boolean; pending?: boolean; requestVersion?: number; actionError?: string | null; sendAction?: (action: Action) => void; log?: LogEntry[]; fxBatch?: FxBatch | null; soundBatch?: FxBatch | null; seenSoundBatch?: RefObject<number | null>; fxEnabled?: boolean; ambientEnabled?: boolean; viewer?: number | null; endGame?: () => void; leaveRoom?: () => void; roomMenu?: ReactNode; roomTools?: ReactNode; voice?: MemberVoice; firstPersonScene?: (effectsEnabled: boolean, targets: ReactNode) => ReactNode; notice?: string }) {
   const { table, you, hand, choices } = selectGameView(game.view);
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   useEffect(() => {
@@ -227,7 +227,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
   const locked = disabled || !sendAction;
   const targetMode = !locked && mode === 'turn' && !draft.discarding && !draft.healing && draft.card !== null && needsTarget(game, draft.card);
   const targetIds = draft.card === null ? [] : playTargets(game, draft.card).map(player => player.id);
-  const drag = useCardDrag({ root: sceneRef, game, draft, locked, ready: fxEnabled, requestVersion, error: actionError, desktop: !!stage, setDraft, send: action => sendAction?.(action), clearDetail: () => { setSelected(null); setSelectedPlayer(null); } });
+  const drag = useCardDrag({ root: sceneRef, game, draft, locked, ready: fxEnabled, requestVersion, error: actionError, desktop: shortcuts, projected: firstPerson, setDraft, send: action => sendAction?.(action), clearDetail: () => { setSelected(null); setSelectedPlayer(null); } });
   const dropDestination = drag.dragging === null ? null : dragDestination(game, draft, drag.dragging, locked);
   const dropTargets = dropDestination === 'player' && drag.dragging !== null ? playTargets(game, drag.dragging).map(player => player.id) : [];
   const tableDrop = dropDestination === 'table';
@@ -267,6 +267,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
   }) : [];
   const turnMember = table.winner ? undefined : game.seats.find(seat => seat.player_id === table.turn.player)?.member_id;
   const inspectPlayer = (player: PublicPlayer, origin: HTMLButtonElement) => { setSelected(null); setSelectedPlayer(player.id); inspectedOrigin.current = origin; };
+  const choosePlayer = (id: number) => { setDraft({ ...draft, target: id, selection: null }); setSelected(null); };
   const guns = own?.in_play.map(cardFace).filter((face) => face && ['volcanic', 'schofield', 'remington', 'rev_carabine', 'winchester'].includes(face.kind));
   const distanceEffects = own ? [own.in_play.some((id) => cardFace(id)?.kind === 'mustang') && 'Mustang +1', own.in_play.some((id) => cardFace(id)?.kind === 'scope') && 'Scope −1', own.in_play.some((id) => cardFace(id)?.kind === 'binocular') && 'Binocular −1', own.in_play.some((id) => cardFace(id)?.kind === 'hideout') && 'Hideout +1', has(own, 'paul_regret') && 'Paul Regret +1', has(own, 'rose_doolan') && 'Rose Doolan −1'].filter(Boolean).join(' · ') : '';
   const pickingEquipment = !locked && mode === 'turn' && !draft.healing && !draft.discarding && draft.card !== null && isAffect(game, draft.card);
@@ -280,6 +281,39 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
   const ownNickname = game.seats.find(seat => seat.player_id === you)?.nickname ?? 'bạn';
   const name = (id: number) => `${game.seats.find((seat) => seat.player_id === id)?.nickname ?? `Ghế ${id + 1}`}${id === you ? ' (bạn)' : ''}`;
   const status = waitText(table, name);
+  const sceneTargets = firstPerson && <>
+    <span data-scene-target="table" data-offscreen="" aria-hidden="true" className={`projected-table${tableDrop ? ' drop-ready' : ''}${drag.over === 'table' ? ' drop-over' : ''}`} />
+    {table.players.map(player => {
+      const nickname = game.seats.find(seat => seat.player_id === player.id)?.nickname ?? `Ghế ${player.id + 1}`;
+      const eligible = targetIds.includes(player.id);
+      const dropReady = dropTargets.includes(player.id);
+      const aiming = targetMode && eligible;
+      const dimmed = (targetMode && !eligible) || (dropDestination === 'player' && !dropReady);
+      const ownSeat = player.id === viewer;
+      return <Fragment key={player.id}>
+        {(!ownSeat || aiming || dropReady) && <button type="button" data-scene-target={`seat-${player.id}`} data-offscreen=""
+          data-player-id={player.id} data-scene-player={player.id} data-tip={`character:${player.character}`}
+          className={`projected-target scene-actor${ownSeat ? ' projected-self' : ''}${dimmed ? ' is-dimmed' : ''}${dropReady ? ' drop-ready' : ''}${drag.over === player.id ? ' drop-over' : ''}`}
+          aria-pressed={aiming ? draft.target === player.id : undefined} disabled={dimmed || drag.dragging !== null}
+          aria-label={aiming ? `Nhắm tới ${nickname} trên ghế` : `Xem nhân vật ${nickname} trên ghế`}
+          aria-description={`${characters[player.character].name} · ${Math.max(0, player.health)}/${player.max_health} máu · ${player.hand_count} lá trên tay${player.role ? ` · ${roles[player.role].name}` : ''}`}
+          onClick={event => aiming ? choosePlayer(player.id) : inspectPlayer(player, event.currentTarget)} />}
+        {orderedEquipment(player.in_play).map(id => {
+          const face = cardFace(id);
+          if (!face) return null;
+          const pick = pickingEquipment && eligible;
+          const green = ownSeat && canOpenGreen && ownPickable(id);
+          return <button key={id} type="button" className="projected-target projected-equipment" data-scene-target={`card-${player.id}-${id}`} data-offscreen=""
+            data-player-id={player.id} data-card-id={id} data-tip={`card:${face.kind}`} data-tip-status={equipmentStatus(player, id)}
+            aria-description={equipmentStatus(player, id)}
+            disabled={targetMode && !pick || drag.dragging !== null}
+            aria-pressed={pick ? draft.target === player.id && typeof draft.selection === 'object' && draft.selection?.in_play === id : undefined}
+            aria-label={`${pick ? 'Chọn' : 'Xem'} ${cards[face.kind].name} trước mặt ${nickname}`}
+            onClick={event => pick ? pickEquipment(player.id, id) : green ? openGreen(id) : inspect(face.kind, true, event.currentTarget, id)} />;
+        })}
+      </Fragment>;
+    })}
+  </>;
   // Opening the panel moves focus into it; closing returns focus to the button that opened it.
   const openPanel = useRef<ActionDraft['panel']>(null);
   useEffect(() => {
@@ -290,7 +324,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
       // Prefer the equipment card that opened the panel while it is still on the table, else the generic opener button.
       const card = openedFromCard.current;
       openedFromCard.current = null;
-      const target = (card === null ? null : document.querySelector<HTMLElement>(`.bang-board .own-equipment [data-card-id="${card}"]`)) ?? document.querySelector<HTMLElement>(`.bang-board [data-open-panel="${previous}"]`);
+      const target = (card === null ? null : document.querySelector<HTMLElement>(`.bang-board .own-equipment [data-card-id="${card}"], .first-person-board .projected-equipment[data-card-id="${card}"]`)) ?? document.querySelector<HTMLElement>(`.bang-board [data-open-panel="${previous}"]`);
       target?.focus({ preventScroll: true });
     }
   }, [draft.panel]);
@@ -326,7 +360,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
     {!firstPerson && (stage ? <><DecodedImage className="scene-backdrop" src={landscapeScenes[table.players.length as keyof typeof landscapeScenes]} /><div className="scene-light" aria-hidden="true" /></> : <div className="saloon-scene" aria-hidden="true"><img className="saloon-room" src={sceneFiles.background} alt="" decoding="async" /><div className="saloon-vignette" /></div>)}
     {notice && <p className="board-render-notice" role="status">{notice}</p>}
     <header className="board-heading"><p className="game-eyebrow">Phòng {room.code} · {table.players.length} người</p><h2 data-scene-title tabIndex={-1}>BANG!</h2><span className="view-label">{you === null ? 'Góc nhìn khán giả' : 'Miền Tây chờ bạn'}</span></header>
-    {firstPersonScene?.(fxEnabled && effectsEnabled)}
+    {firstPersonScene?.(fxEnabled && effectsEnabled, sceneTargets)}
     {(() => {
       const banner = turnBanner(table, new Map(game.seats.map(seat => [seat.player_id, seat.nickname])), viewer ?? null);
       const deadline = banner ? game.clockDeadline : undefined;
@@ -352,7 +386,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
     <div className="table-stage">
       {!stage && !firstPerson && <img className="wooden-table" src={sceneFiles.table} alt="" aria-hidden="true" decoding="async" />}
       <section data-animation-region="table" data-drop-zone="table" style={stage && pileCenter !== null && !table.store_slots && table.waiting?.kind.type !== 'pick_hand_slot' ? { top: pileCenter } : undefined} className={`table-center${(table.store_slots || table.waiting?.kind.type === 'pick_hand_slot') ? ' has-store' : ''}${table.waiting?.kind.type === 'pick_hand_slot' ? ' has-hand-pick' : ''}${tableDrop ? ' drop-ready' : ''}${drag.over === 'table' ? ' drop-over' : ''}`} aria-label={(table.store_slots || table.waiting?.kind.type === 'pick_hand_slot') ? table.waiting?.kind.type === 'pick_hand_slot' ? "Chọn mù bài trên tay" : "General Store" : "Bộ rút và chồng bỏ"}>{(table.store_slots || table.waiting?.kind.type === 'pick_hand_slot') ? <Suspense fallback={<p>{table.waiting?.kind.type === 'pick_hand_slot' ? `Chọn 1 lá úp · ${table.waiting.kind.count} lá` : `General Store · ${table.store_slots} lá úp`}</p>}><StorePool game={game} batch={fxBatch} draft={draft} locked={locked} desktop={!!stage} setDraft={setDraft} send={action => sendAction?.(action)} /></Suspense> : <><span className="map-compass" aria-hidden="true">✥</span><div className="pile-row"><div className="draw-pile" data-animation-region="draw"><Artwork file={backFiles.card} label="Bộ rút" /><strong>Bộ rút</strong><span><MotionCount value={table.draw_count} /> lá</span></div><div className="discard-pile" data-animation-region="discard"><div className="pile-top"><AnimatePresence initial={false} mode="popLayout">{table.discard_top !== null ? <Card key={table.discard_top} id={table.discard_top} inspect={inspect} managed={!!stage && fxEnabled && effectsEnabled} /> : <span key="empty" className="empty-pile">{table.discard_count ? 'Lá đỉnh giữ kín' : 'Chưa có lá bỏ'}</span>}</AnimatePresence></div><strong>Chồng bỏ</strong><span><MotionCount value={table.discard_count} /> lá</span></div></div></>}</section>
-      <div className="game-arena">
+      {!firstPerson && <div className="game-arena">
         {table.players.map((player, i) => {
           const seat = game.seats.find((seat) => seat.player_id === player.id);
           const member = room.members.find((member) => member.id === seat?.member_id);
@@ -366,15 +400,15 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
           const ownSeat = player.id === viewer;
           const turn = !table.winner && table.turn.player === player.id;
           const waiting = !table.winner && table.waiting?.player === player.id && table.waiting.kind.type !== 'turn';
-          const chooseTarget = targetMode && targetIds.includes(player.id) ? () => { setDraft({ ...draft, target: player.id, selection: null }); setSelected(null); } : undefined;
+          const chooseTarget = targetMode && targetIds.includes(player.id) ? () => choosePlayer(player.id) : undefined;
           const nickname = seat?.nickname ?? `Ghế ${player.id + 1}`;
           return <Fragment key={player.id}>
             {stage && painted && !ownSeat && <button type="button" className={`scene-actor${dropTargets.includes(player.id) ? ' drop-ready' : ''}${drag.over === player.id ? ' drop-over' : ''}${turn ? ' has-turn' : ''}${!player.alive ? ' eliminated' : ''}`} data-tip={`character:${player.character}`} aria-pressed={chooseTarget ? draft.target === player.id : undefined} data-scene-player={player.id} data-scene-slot={painted.slot} data-seat-view={painted.view} data-seat-flip={painted.flip} data-hand-x={painted.handX} data-hand-y={painted.handY} style={{ '--face-x': `${painted.faceX * 100}%`, '--face-y': `${painted.faceY * 100}%`, left: `${painted.x}%`, top: geometry?.actorY, height: `${painted.actorHeight * 100}%`, width: stage.height * painted.actorHeight * .75 } as CSSProperties} aria-label={chooseTarget ? `Nhắm tới ${nickname} trên ghế` : `Xem nhân vật ${nickname} trên ghế`} disabled={!!chooseTarget && locked} onClick={(event) => chooseTarget ? chooseTarget() : inspectPlayer(player, event.currentTarget)}><CowboyPortrait player={player} view={painted.view} flip={painted.flip} /><span className="actor-anchor" data-animation-anchor={player.id} aria-hidden="true" /><AnimatePresence>{turn && <m.span key="turn" className="ui-turn-glow" data-ui-motion="turn" aria-hidden="true" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .2 }} />}{(waiting || draft.target === player.id) && <m.span key="crosshair" className="crosshair" data-ui-motion="crosshair" aria-hidden="true" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .15 }} />}</AnimatePresence></button>}
-            {!(stage && ownSeat && you !== null) && <div className={`seat-position${dropTargets.includes(player.id) ? ' drop-ready' : ''}${drag.over === player.id ? ' drop-over' : ''}`} style={style} data-player-id={player.id} data-scene-slot={painted?.slot} data-seat-view={painted?.view}><Seat player={player} nickname={nickname} own={ownSeat} turn={turn} waiting={waiting} presence={member ? member.online ? 'Đang kết nối' : 'Mất kết nối' : 'Đã rời phòng'} inspect={inspect} inspectPlayer={inspectPlayer} disabled={locked} targetSelected={draft.target === player.id} chooseTarget={chooseTarget} scene={!!stage || firstPerson} sceneWidth={stage?.width} depth={painted?.depth} pickEquipment={pickingEquipment && targetIds.includes(player.id) ? card => pickEquipment(player.id, card) : undefined} selectedEquipment={draft.target === player.id && typeof draft.selection === 'object' ? draft.selection?.in_play : null} /></div>}
+            {!(stage && ownSeat && you !== null) && <div className={`seat-position${dropTargets.includes(player.id) ? ' drop-ready' : ''}${drag.over === player.id ? ' drop-over' : ''}`} style={style} data-player-id={player.id} data-scene-slot={painted?.slot} data-seat-view={painted?.view}><Seat player={player} nickname={nickname} own={ownSeat} turn={turn} waiting={waiting} presence={member ? member.online ? 'Đang kết nối' : 'Mất kết nối' : 'Đã rời phòng'} inspect={inspect} inspectPlayer={inspectPlayer} disabled={locked} targetSelected={draft.target === player.id} chooseTarget={chooseTarget} scene={!!stage} sceneWidth={stage?.width} depth={painted?.depth} pickEquipment={pickingEquipment && targetIds.includes(player.id) ? card => pickEquipment(player.id, card) : undefined} selectedEquipment={draft.target === player.id && typeof draft.selection === 'object' ? draft.selection?.in_play : null} /></div>}
           </Fragment>;
 
         })}
-      </div>
+      </div>}
     </div>
     {own && <aside className="own-identity wood-panel" aria-label="Vai và nhân vật của bạn"><div className="role-medallion" role="img" aria-label={own.role ? roles[own.role].name : 'Vai chưa lộ'} tabIndex={0} data-tip={`role:${own.role ?? 'hidden'}`}><Icon name="star" /><strong>{own.role ? roles[own.role].name : 'Vai chưa lộ'}</strong></div><div className="identity-copy"><span className={`own-character-tip${ownJail !== undefined ? ' is-jailed' : ''}`} role="img" tabIndex={0} data-tip={`character:${own.character}`} aria-label={`Kỹ năng ${characters[own.character].name}${own.copied ? `, đang sao chép ${characters[own.copied].name}` : ''}`}><Artwork file={characterFiles[own.character]} label={characters[own.character].name} />{stage && <span className="seat-anchor" data-animation-anchor={own.id} aria-hidden="true" />}{stage && ownJail !== undefined && fxEnabled && effectsEnabled && <img className="own-jail-cage" src={fxFiles.jail} alt="" aria-hidden="true" />}</span><small>BẠN</small><h3>{characters[own.character].name}</h3>{own.copied && <p className="copied-ability" data-tip={`character:${own.copied}`} tabIndex={0}>Đang có khả năng {characters[own.copied].name}: {characters[own.copied].ability}</p>}<Bullets player={own} />{!own.alive && <span>Hồn ma</span>}</div></aside>}
     {you === null && !own && <p className="spectator-plaque wood-panel">Bạn đang xem ván chơi</p>}
@@ -385,7 +419,7 @@ function GameBoard({ game, room, disabled = false, sendAction, log = [], fxBatch
           pick={card => pickingEquipment ? pickEquipment(own.id, card) : openGreen(card)} pickable={ownPickable}
           heading={<button type="button" className={`equipment-heading${ownTargetMode && draft.target === own.id ? ' is-targeted' : ''}`} data-tip={`character:${own.character}`} aria-label={ownTargetMode ? `Nhắm tới ${ownNickname}` : `Xem nhân vật ${ownNickname}`} aria-pressed={ownTargetMode ? draft.target === own.id : undefined} onClick={event => ownTargetMode ? setDraft({ ...draft, target: own.id, selection: null }) : inspectPlayer(own, event.currentTarget)}>{equipmentLabel(own, true)}</button>} />
       </div>}
-      <div className="section-heading"><h3>Bài trên tay của bạn</h3><span><MotionCount value={hand.length} /> lá</span></div><m.div className="hand-cards" data-animation-region="hand" style={{ '--hand-count': hand.length } as CSSProperties} data-ui-motion="hand-layout" layoutScroll><AnimatePresence initial={false} mode="popLayout">{hand.map((id, index) => <Card key={id} id={id} inspect={inspect} handIndex={index} handCount={hand.length} managed={!!stage && fxEnabled && effectsEnabled} hidden={drag.flight?.card === id} dragCard={stage && dragDestination(game, draft, id, locked) ? drag.props(id) : undefined} style={{ '--fan-angle': '0deg' } as CSSProperties} picked={draft.discarding || draft.healing ? draft.discard.includes(id) : draft.card === id} pick={!locked && (draft.healing || (mode === 'turn' && (draft.discarding || playKind(game, id))) || (mode === 'response' && responseCard(game, id))) ? () => chooseHand(id) : undefined} />)}</AnimatePresence>{!hand.length && <p>Bạn chưa có bài trên tay.</p>}</m.div>{stage && <span className="own-hand-label">Bài trên tay · {hand.length} lá</span>}<AnimatePresence initial={false}>{stage && quietControls && controls}</AnimatePresence></section>}
+      <div className="section-heading"><h3>Bài trên tay của bạn</h3><span><MotionCount value={hand.length} /> lá</span></div><m.div className="hand-cards" data-animation-region="hand" style={{ '--hand-count': hand.length } as CSSProperties} data-ui-motion="hand-layout" layoutScroll><AnimatePresence initial={false} mode="popLayout">{hand.map((id, index) => <Card key={id} id={id} inspect={inspect} handIndex={index} handCount={hand.length} managed={!!stage && fxEnabled && effectsEnabled} hidden={drag.flight?.card === id} dragCard={shortcuts && dragDestination(game, draft, id, locked) ? drag.props(id) : undefined} style={{ '--fan-angle': '0deg' } as CSSProperties} picked={draft.discarding || draft.healing ? draft.discard.includes(id) : draft.card === id} pick={!locked && (draft.healing || (mode === 'turn' && (draft.discarding || playKind(game, id))) || (mode === 'response' && responseCard(game, id))) ? () => chooseHand(id) : undefined} />)}</AnimatePresence>{!hand.length && <p>Bạn chưa có bài trên tay.</p>}</m.div>{stage && <span className="own-hand-label">Bài trên tay · {hand.length} lá</span>}<AnimatePresence initial={false}>{stage && quietControls && controls}</AnimatePresence></section>}
     <AnimatePresence initial={false}>{(!stage || !quietControls) && controls}</AnimatePresence>
     <AnimatePresence>{(selected || inspectingPlayer) && <MotionPanel key={selected ?? `player-${selectedPlayer}`} className="card-detail parchment" role="complementary" label="Chi tiết lá bài"><button type="button" className="detail-close" aria-label="Đóng chi tiết lá" onClick={closeDetail}>×</button>{selected ? <><Artwork key={`${selected}:${selectedCard}`} file={selectedCard === null ? cardFiles[selected] : cardArt(selectedCard, selected)} label={cards[selected].name} /><h3>{cards[selected].name}</h3><p>{cards[selected].effect}</p></> : inspectingPlayer && <><Artwork key={inspectingPlayer.character} file={characterFiles[inspectingPlayer.character]} label={characters[inspectingPlayer.character].name} /><h3>{characters[inspectingPlayer.character].name}</h3><p>{characters[inspectingPlayer.character].ability}</p><p>Tầm bắn: {inspectingPlayer.weapon_range} · {inspectingPlayer.hand_count} lá trên tay</p></>}</MotionPanel>}</AnimatePresence>
     {drag.dragging !== null && <span className="drag-hint" role="status">{tableDrop ? 'Thả vào giữa bàn để dùng lá bài' : 'Thả lên người chơi để chọn mục tiêu'}</span>}

@@ -100,7 +100,7 @@ function Flash({ cue, at, labels }: { cue: SceneCue; at: ScenePoint; labels: Ref
   </group>;
 }
 
-function Confetti({ cue }: { cue: SceneCue }) {
+function Confetti({ cue, count }: { cue: SceneCue; count: number }) {
   const pieces = useRef<InstancedMesh>(null);
   const dummy = useMemo(() => new Object3D(), []);
   useLayoutEffect(() => {
@@ -123,11 +123,11 @@ function Confetti({ cue }: { cue: SceneCue }) {
     }
     mesh.instanceMatrix.needsUpdate = true;
   });
-  return <instancedMesh ref={pieces} args={[undefined, undefined, 18]} frustumCulled={false}><boxGeometry args={[.08, .035, .012]} /><meshBasicMaterial /></instancedMesh>;
+  return <instancedMesh ref={pieces} args={[undefined, undefined, count]} frustumCulled={false}><boxGeometry args={[.08, .035, .012]} /><meshBasicMaterial /></instancedMesh>;
 }
 
-export default function GameFx3D({ cues, seats, viewer, labels }: {
-  cues: SceneCue[]; seats: ReadonlyMap<number, SeatPosition>; viewer: number | null; labels: RefObject<HTMLDivElement>;
+export default function GameFx3D({ cues, seats, viewer, labels, confetti }: {
+  cues: SceneCue[]; seats: ReadonlyMap<number, SeatPosition>; viewer: number | null; labels: RefObject<HTMLDivElement>; confetti: number;
 }) {
   return <>{cues.filter(cue => cue.playing).map(cue => {
     const from = anchorPosition(cue.from, seats, viewer);
@@ -138,7 +138,7 @@ export default function GameFx3D({ cues, seats, viewer, labels }: {
       case 'jail':
         return <FlyingCard key={cue.key} cue={cue} from={from} to={to} />;
       case 'shot': return <Shot key={cue.key} cue={cue} from={from} to={to} />;
-      case 'win': return <Confetti key={cue.key} cue={cue} />;
+      case 'win': return <Confetti key={cue.key} cue={cue} count={confetti} />;
       default: {
         const at = typeof cue.to === 'number' && (cue.kind === 'heal' || cue.kind === 'damage')
           ? anchorPosition(`health-${cue.to}`, seats, viewer) : to;

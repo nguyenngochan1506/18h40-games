@@ -4,6 +4,7 @@ import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { tooltipContent, tooltipPosition } from './tablePolish';
 import { DecodedImage } from '../../shared/SaloonScene';
+import { projectedEquipmentAt } from './firstPerson/projection';
 
 export default function GameTooltip({ root, enabled, dragging }: { root: RefObject<HTMLDivElement | null>; enabled: boolean; dragging: boolean }) {
   const portal = useGamePortal();
@@ -18,16 +19,39 @@ export default function GameTooltip({ root, enabled, dragging }: { root: RefObje
     const stage = root.current;
     if (!stage || !enabled || dragging) { hide(); return; }
     let current: HTMLElement | null = null, dismissed: HTMLElement | null = null;
+    let hoveredEquipment: HTMLElement | null = null;
+    const equipmentLayer = stage.querySelector('.first-person-targets');
     const find = (node: EventTarget | null) => node instanceof Element ? node.closest<HTMLElement>('[data-tip]') : null;
+    const hoverEquipment = (next: HTMLElement | null) => {
+      if (next === hoveredEquipment) return;
+      if (dismissed === hoveredEquipment) dismissed = null;
+      hoveredEquipment?.removeAttribute('data-equipment-hover');
+      hoveredEquipment = next;
+      hoveredEquipment?.setAttribute('data-equipment-hover', '');
+    };
     const enter = (event: Event) => {
-      const next = find(event.target);
-      if (event.type === 'pointerover' && !next && current?.contains(document.activeElement)) return;
+      let next = find(event.target);
+      if (event.type === 'pointerover' || event.type === 'pointermove') {
+        if (equipmentLayer && next?.matches('.projected-equipment')) {
+          const { clientX, clientY } = event as MouseEvent;
+          next = projectedEquipmentAt(equipmentLayer, { x: clientX, y: clientY });
+          hoverEquipment(next);
+        } else if (event.type === 'pointermove') return;
+        else hoverEquipment(null);
+        if (!next && current?.contains(document.activeElement)) return;
+      }
       if (next === current || next === dismissed) return;
       clear(); setTarget(null); setPosition(null); current = next;
       if (next && !next.closest(':disabled,[inert]')) timers.current.show = window.setTimeout(() => setTarget(next), next.dataset.tip?.startsWith('card:') ? 120 : 350);
     };
     const leave = (event: Event) => {
-      const from = find(event.target), related = (event as MouseEvent).relatedTarget as Node | null;
+      let from = find(event.target);
+      const related = (event as MouseEvent).relatedTarget as Node | null;
+      if (event.type === 'pointerout' && from?.matches('.projected-equipment')) {
+        if (find(related)?.matches('.projected-equipment')) return;
+        from = hoveredEquipment;
+        hoverEquipment(null);
+      }
       if (from === dismissed && !from?.contains(related)) dismissed = null;
       if (from !== current) return;
       if (event.type === 'pointerout' && current?.contains(document.activeElement)) return;
@@ -40,12 +64,14 @@ export default function GameTooltip({ root, enabled, dragging }: { root: RefObje
     const dismiss = () => { dismissed = current; current = null; hide(); };
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape' || event.key === 'Enter' || /^[1-9]$/.test(event.key)) dismiss(); };
     stage.addEventListener('pointerover', enter); stage.addEventListener('pointerout', leave);
+    equipmentLayer?.addEventListener('pointermove', enter);
     stage.addEventListener('focusin', enter); stage.addEventListener('focusout', leave);
     stage.addEventListener('pointerdown', dismiss, true); document.addEventListener('keydown', key, true);
     stage.addEventListener('click', dismiss, true);
     window.addEventListener('resize', dismiss);
     return () => {
       clear(); stage.removeEventListener('pointerover', enter); stage.removeEventListener('pointerout', leave);
+      equipmentLayer?.removeEventListener('pointermove', enter); hoverEquipment(null);
       stage.removeEventListener('focusin', enter); stage.removeEventListener('focusout', leave);
       stage.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('keydown', key, true);
       stage.removeEventListener('click', dismiss, true);

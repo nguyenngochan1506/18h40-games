@@ -4,7 +4,10 @@ import type { GameSettings } from '../../../generated/protocol.ts';
 import { canRotatePointer, centeredLook, followTurnYaw, rotateLook, tableSeats } from './camera.ts';
 import { FX_BUDGET, FX_CONCURRENT } from '../fx/fx.ts';
 import type { FxBatch } from '../fx/fx.ts';
-import { anchorPosition, canPlaySceneFx, cueTarget, equipmentRadius, pileOffset, planSceneFx } from './sceneFx.ts';
+import { anchorPosition, canPlaySceneFx, cueTarget, equipmentRadius, pileOffset, planOpeningDeal, planSceneFx } from './sceneFx.ts';
+import { projectedBounds, projectedDepthAt } from './projection.ts';
+import { sceneQuality } from './sceneQuality.ts';
+import { demoGame } from '../demo/demo.ts';
 import { selectBoardMode } from './viewMode.ts';
 
 test('first-person drag starts with the right mouse button or one primary touch or pen', () => {
@@ -62,6 +65,65 @@ test('3D FX anchors follow seat IDs and face the piles toward the viewer', () =>
   assert.deepEqual(anchorPosition('hand', seats, null), center);
   assert.deepEqual(anchorPosition('store-9', seats, 9), center);
   assert.deepEqual(anchorPosition(11, seats, 9), center);
+});
+
+test('projected targets clip partially visible meshes and reject offscreen or behind-camera targets', () => {
+  const corners = [{ x: -.5, y: .5, z: .4 }, { x: 1.5, y: .5, z: .4 }, { x: 1.5, y: -.5, z: .4 }, { x: -.5, y: -.5, z: .4 }];
+  assert.deepEqual(projectedBounds(corners, 800, 600), {
+    left: 200, top: 150, width: 600, height: 300, depth: .4,
+    face: [{ x: 0, y: 0, z: .4 }, { x: 4 / 3, y: 0, z: .4 }, { x: 4 / 3, y: 1, z: .4 }, { x: 0, y: 1, z: .4 }],
+  });
+  assert.equal(projectedBounds(corners.map(point => ({ ...point, x: point.x + 2 })), 800, 600), null);
+  assert.equal(projectedBounds(corners.map(point => ({ ...point, z: 1.01 })), 800, 600), null);
+  assert.equal(projectedBounds([{ x: 0, y: 0, z: 0 }], 800, 600), null);
+});
+
+test('adjacent tilted equipment faces only accept points on the visible face', () => {
+  const bounds = (pixels: number[][]) => projectedBounds(pixels.map(([x, y]) => ({ x: x / 50 - 1, y: 1 - y / 50, z: .4 })), 100, 100)!;
+  const barrel = bounds([[10, 14], [38, 20], [32, 48], [2, 35]]);
+  const schofield = bounds([[41, 22], [67, 29], [62, 60], [35, 50]]);
+  const hits = (card: typeof barrel, x: number, y: number) => {
+    const point = { x: (x - card.left) / card.width, y: (y - card.top) / card.height };
+    assert.ok(point.x > 0 && point.x < 1 && point.y > 0 && point.y < 1, 'the bounding box accepts this point');
+    return projectedDepthAt(card.face, point) !== null;
+  };
+  assert.equal(hits(barrel, 36, 25), true);
+  assert.equal(hits(schofield, 36, 25), false);
+  assert.equal(hits(barrel, 37, 43), false);
+  assert.equal(hits(schofield, 37, 43), true);
+});
+
+test('overlapping equipment faces change their depth order across the overlap', () => {
+  const tilted = [{ x: 0, y: 0, z: .2 }, { x: 1, y: 0, z: .8 }, { x: 1, y: 1, z: .8 }, { x: 0, y: 1, z: .2 }];
+  const level = [{ x: .1, y: .1, z: .45 }, { x: .9, y: .1, z: .45 }, { x: .9, y: .9, z: .45 }, { x: .1, y: .9, z: .45 }];
+  assert.ok(tilted.reduce((sum, point) => sum + point.z, 0) / tilted.length > level[0].z);
+  const nearEdge = { x: .25, y: .55 }, farEdge = { x: .75, y: .55 };
+  assert.ok(Math.abs(projectedDepthAt(tilted, nearEdge)! - .35) < 1e-9);
+  assert.ok(Math.abs(projectedDepthAt(tilted, farEdge)! - .65) < 1e-9);
+  assert.equal(projectedDepthAt(level, nearEdge), .45);
+  assert.equal(projectedDepthAt(level, farEdge), .45);
+});
+
+test('3D quality uses the existing hardware and save-data thresholds', () => {
+  assert.deepEqual(sceneQuality({ cores: 8, memory: 8, saveData: false }), { shadows: true, maxDpr: 1.5, confetti: 18 });
+  assert.deepEqual(sceneQuality({}), { shadows: true, maxDpr: 1.5, confetti: 18 });
+  for (const device of [{ cores: 4 }, { memory: 4 }, { saveData: true }]) {
+    assert.deepEqual(sceneQuality(device), { shadows: false, maxDpr: 1, confetti: 8 });
+  }
+});
+
+test('3D opening deal uses private faces only for the viewer and stays within the cue limits', () => {
+  assert.equal(demoGame.view.perspective, 'player');
+  const { table, hand, you } = demoGame.view.view;
+  const cues = planOpeningDeal(table.players, you, hand);
+  assert.equal(cues[0].from, 'draw');
+  assert.deepEqual(cues.filter(cue => cue.to === 'hand').map(cue => cue.card), hand);
+  assert.ok(cues.filter(cue => cue.to !== 'hand').every(cue => cue.card === undefined));
+  assert.ok(planOpeningDeal(table.players, null, hand).every(cue => cue.card === undefined));
+  for (const cue of cues) {
+    assert.ok(cue.start + cue.duration <= FX_BUDGET);
+    assert.ok(cues.filter(other => other.start <= cue.start && cue.start < other.start + other.duration).length <= FX_CONCURRENT);
+  }
 });
 
 test('3D FX accept only fresh batches while visible with motion enabled', () => {

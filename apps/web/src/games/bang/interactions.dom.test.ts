@@ -482,12 +482,14 @@ test('BANG first-person HTML overlay can play a targeted card, respond, and end 
   assert.equal(initial.view.perspective, 'player');
   initial.view.view.table.turn.player = 0;
   initial.view.view.table.waiting = { player: 0, pending_id: null, kind: { type: 'turn' } };
+  initial.view.view.table.players[1].in_play.push(66);
+  initial.view.view.table.players[2].in_play.push(66);
   const sent: Action[] = [];
   let ended = false;
   const render = async (game: BangSnapshot) => {
     await act(async () => root.render(createElement(GameBoard, {
       game, room: demoRoom, sendAction: action => sent.push(action),
-      endGame: () => { ended = true; }, firstPersonScene: () => createElement('div', { 'data-test-scene': '' }),
+      endGame: () => { ended = true; }, firstPersonScene: (_enabled, targets) => createElement('div', { 'data-test-scene': '' }, targets),
     })));
     await settle();
   };
@@ -495,12 +497,21 @@ test('BANG first-person HTML overlay can play a targeted card, respond, and end 
   const click = async (selector: string) => { await act(async () => button(selector).click()); await settle(); };
   await render(initial);
   assert.ok(container.querySelector('.first-person-board [data-test-scene]'));
+  assert.deepEqual([...container.querySelectorAll<HTMLElement>('.projected-equipment[data-card-id="66"]')].map(card => card.dataset.sceneTarget), ['card-1-66', 'card-2-66']);
   await click('.own-hand .hand-cards [data-card-id="1"]');
-  await click('button[aria-label="Nhắm tới Minh"]');
+  assert.equal(container.querySelector('.game-arena'), null, 'projected controls replace the seat roster');
+  assert.equal(button('[data-scene-player="3"]').disabled, true, 'an eliminated standee cannot be selected');
+  await click('button[data-scene-player="1"][aria-label="Nhắm tới Minh trên ghế"]');
   await click('.game-controls [data-primary-action="true"]:not(:disabled)');
   assert.deepEqual(sent, [{ type: 'play', card: 1, target: 1 }]);
 
-  await render({ ...demoGame, seq: initial.seq + 1 });
+  await render({ ...initial, seq: initial.seq + 1 });
+  await click('.own-hand .hand-cards [data-card-id="43"]');
+  await click('.projected-equipment[data-player-id="1"][data-card-id="74"]');
+  await click('.game-controls [data-primary-action="true"]:not(:disabled)');
+  assert.deepEqual(sent.at(-1), { type: 'affect_card', card: 43, target: 1, selection: { in_play: 74 } });
+
+  await render({ ...demoGame, seq: initial.seq + 2 });
   await click('.own-hand .hand-cards [data-card-id="26"]');
   await click('.game-controls [data-primary-action="true"]:not(:disabled)');
   assert.deepEqual(sent.at(-1), { type: 'respond', pending_id: 12, card: 26 });
@@ -508,9 +519,71 @@ test('BANG first-person HTML overlay can play a targeted card, respond, and end 
   assert.ok(container.querySelector('.journal-open #table-journal .game-log'));
 
   const table = { ...initial.view.view.table, winner: 'outlaws' } as const;
-  await render({ ...demoGame, seq: initial.seq + 2, view: { perspective: 'spectator', view: table } });
+  await render({ ...demoGame, seq: initial.seq + 3, view: { perspective: 'spectator', view: table } });
   await click('.game-result button.action');
   assert.equal(ended, true);
+});
+
+test('BANG first-person drag uses the standee projection at drop time', async t => {
+  const { container, root, settle } = await host(t);
+  const game = structuredClone(demoGame);
+  assert.equal(game.view.perspective, 'player');
+  game.view.view.table.turn.player = 0;
+  game.view.view.table.waiting = { player: 0, pending_id: null, kind: { type: 'turn' } };
+  const sent: Action[] = [];
+  let drag!: ReturnType<typeof DragHook>;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, '__bangDragProbe');
+  Object.defineProperty(globalThis, '__bangDragProbe', { configurable: true, value: ({ controller }: { controller: typeof drag }) => { drag = controller; } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, '__bangDragProbe', previous); else Reflect.deleteProperty(globalThis, '__bangDragProbe'); });
+  await act(async () => root.render(createElement(GameBoard, {
+    game, room: demoRoom, sendAction: (action: Action) => sent.push(action),
+    firstPersonScene: (_enabled, targets) => createElement('div', null, targets),
+  })));
+  await settle();
+  const standee = container.querySelector<HTMLElement>('[data-scene-player="1"]')!;
+  standee.removeAttribute('data-offscreen');
+  const home = { x: 80, y: 650, width: 48, height: 80 };
+  let rect = { x: 100, y: 130, width: 80, height: 100 };
+  t.mock.method(standee, 'getBoundingClientRect', () => rect);
+  await act(() => drag.props(1).start(home));
+  assert.ok(standee.classList.contains('drop-ready'));
+  rect = { ...rect, x: 240 };
+  const point = { x: 270, y: 150 };
+  await act(() => drag.props(1).move(point));
+  assert.ok(standee.classList.contains('drop-over'));
+  await act(() => { assert.ok(drag.props(1).end(point, home)); });
+  assert.deepEqual(sent, [{ type: 'play', card: 1, target: 1 }]);
+});
+
+test('BANG first-person equipment hover follows the nearest face within one DOM target', async t => {
+  const { projectedEquipmentFaces } = await vite.ssrLoadModule('/src/games/bang/firstPerson/projection.ts');
+  const { container, root, settle } = await host(t);
+  await act(async () => root.render(createElement(GameBoard, {
+    game: demoGame, room: demoRoom,
+    firstPersonScene: (_enabled, targets) => createElement('div', { className: 'first-person-targets' }, targets),
+  })));
+  await settle();
+  const barrel = container.querySelector<HTMLElement>('.projected-equipment[data-card-id="63"]')!;
+  const schofield = container.querySelector<HTMLElement>('.projected-equipment[data-card-id="74"]')!;
+  for (const [node, depths] of [[barrel, [.2, .8, .8, .2]], [schofield, [.45, .45, .45, .45]]] as const) {
+    node.removeAttribute('data-offscreen');
+    t.mock.method(node, 'getBoundingClientRect', () => ({ left: 50, top: 100, width: 100, height: 70, right: 150, bottom: 170 }));
+    projectedEquipmentFaces.set(node, [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }]
+      .map((point, index) => ({ ...point, z: depths[index] })));
+  }
+  const move = async (type: string, clientX: number) => {
+    await act(() => { schofield.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY: 135 })); });
+    await settle();
+  };
+  await move('pointerover', 75);
+  assert.equal(container.querySelector<HTMLElement>('[data-equipment-hover]')?.dataset.cardId, '63');
+  assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, 'Barrel');
+  await move('pointermove', 125);
+  assert.equal(container.querySelector<HTMLElement>('[data-equipment-hover]')?.dataset.cardId, '74');
+  assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, 'Schofield');
+  await move('pointerout', 160);
+  assert.equal(container.querySelector('[data-equipment-hover]'), null);
+  assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, undefined);
 });
 
 test('BANG spectator countdown uses receipt time, warns at ten and follows new game frames', async t => {

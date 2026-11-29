@@ -1,5 +1,7 @@
-import { eventsToFx, scheduleFx, shouldPlayFx } from '../fx/fx.ts';
+import { eventsToFx, FX_CONCURRENT, scheduleFx, shouldPlayFx } from '../fx/fx.ts';
 import type { FxAnchor, FxBatch, FxContext, FxCue } from '../fx/fx.ts';
+import { DEAL_DURATION, dealPlan } from '../tableMotion.ts';
+import type { CardId } from '../../../generated/protocol.ts';
 import { tableSeats } from './camera.ts';
 
 export const tableHeight = .92;
@@ -52,4 +54,12 @@ export function planSceneFx(batch: FxBatch, ctx: FxContext, congested: boolean) 
 
 export function cueProgress(cue: SceneCue, now: number) {
   return Math.min(1, Math.max(0, (now - cue.beginsAt) / cue.duration));
+}
+
+export function planOpeningDeal(players: FxContext['players'], you: number | null, hand: CardId[]): ReturnType<typeof scheduleFx> {
+  const duration = DEAL_DURATION * 1000;
+  return dealPlan(players, you, hand).map((flight, index) => ({
+    kind: 'card', from: 'draw', to: flight.player === you ? 'hand' : flight.player,
+    card: flight.card ?? undefined, start: Math.max(flight.delay * 1000, index * duration / FX_CONCURRENT), duration,
+  }));
 }
