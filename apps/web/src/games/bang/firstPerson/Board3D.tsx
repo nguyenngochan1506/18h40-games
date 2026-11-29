@@ -243,7 +243,8 @@ function TableSeat({ player, nickname, seat, seatCount, own, turn, speaking, lab
           </group>
         </group>
         <Html ref={label} center portal={labels} calculatePosition={positionLabel} position={[0, player.alive || eliminated ? standeeLabelHeight : 1.52, 0]} zIndexRange={[1, 0]} className="first-person-label">
-          <div className="first-person-seat-name"><strong>{nickname}</strong>{choiceDone && <b className="seat-choice-check" aria-label="Đã chọn">✓</b>}{speaking && <SpeakingIcon />}</div>
+          {speaking && <SpeakingIcon />}
+          <div className="first-person-seat-name"><strong>{nickname}</strong>{choiceDone && <b className="seat-choice-check" aria-label="Đã chọn">✓</b>}</div>
           <div className="first-person-seat-stats">
             <span className="bullet-icons" role="img" aria-label={`${Math.max(0, player.health)} trên ${player.max_health} máu`}>
               {Array.from({ length: player.max_health }, (_, index) => <i key={index} className={index < player.health ? '' : 'spent'} />)}

@@ -11,6 +11,7 @@
 .game-bang .first-person-reset { position: absolute; z-index: 6; left: 12px; bottom: 176px; min-height: 44px; }
 .game-bang .first-person-labels { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
 .game-bang .first-person-label {
+  position: relative;
   width: max-content;
   max-width: 168px;
   padding: 4px 8px;
@@ -43,6 +44,13 @@
   animation: standee-speaking .64s ease-in-out infinite;
 }
 .game-bang .first-person-speaking svg { width: 15px; height: 15px; }
+/* Above the name box, centred; `translate` keeps the bounce `transform` free. */
+.game-bang .first-person-label > .first-person-speaking {
+  display: inline-flex; overflow: visible; position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0;
+  width: 34px; height: 34px; align-items: center; justify-content: center;
+  border: 1px solid #b7e4b0; border-radius: 50%; background: #1d2a1bd9; box-shadow: 0 2px 8px #0009;
+}
+.game-bang .first-person-label > .first-person-speaking svg { width: 22px; height: 22px; }
 .game-bang .player-hud .first-person-speaking { position: absolute; top: 8px; right: 8px; }
 .game-bang .board-scene:has(> .first-person-scene[data-motion-off]) .first-person-speaking { animation: none; }
 @keyframes standee-speaking {
