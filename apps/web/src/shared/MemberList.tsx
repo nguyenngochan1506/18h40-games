@@ -6,7 +6,7 @@ import './memberList.css';
 type ListMember = Pick<Member, 'id' | 'nickname' | 'online'> & { avatar?: string; eliminated?: boolean };
 export type MemberVoice = {
   subscribe(listener: () => void): () => void;
-  snapshot(): { mic: 'off' | 'starting' | 'on'; micOn: readonly string[]; speakers: readonly string[] };
+  snapshot(): { available?: boolean; mic: 'off' | 'starting' | 'on'; micOn: readonly string[]; speakers: readonly string[] };
 };
 type Props = {
   players: readonly ListMember[];

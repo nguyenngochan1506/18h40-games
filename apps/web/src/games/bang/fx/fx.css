@@ -84,9 +84,15 @@
  .game-bang .cinematic .fx-layer *, .game-bang .cinematic .fx-persistent-layer *, .game-bang .cinematic .scene-atmosphere * { animation: none !important; }
 }
 
-.game-bang .demo-fx-controls { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid #8c6e3c; padding-top: 12px; margin-top: 12px; }
-.game-bang .demo-fx-controls legend { font: 700 14px/1.4 Georgia, serif; }
-.game-bang .demo-fx-controls .action { font-size: 12px; padding: 6px 10px; }
+.game-bang .demo-fx-controls {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  border-top: 1px solid #96764b; padding-top: 8px; margin-top: 16px;
+}
+.game-bang .demo-fx-controls legend { padding-right: 8px; color: #ffebc2; font: 700 15px/1.4 Georgia, serif; }
+.game-bang .demo-fx-controls :is(label, p) { grid-column: 1 / -1; margin: 0; }
+.game-bang .demo-fx-controls label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.game-bang .demo-fx-controls input { width: 18px; height: 18px; accent-color: #94663b; }
+.game-bang .demo-tools .demo-fx-controls .action { font-size: 13px; text-align: left; padding: 6px 10px; overflow-wrap: anywhere; }
 
 .game-bang .fx-scene-flash { display: block; position: absolute; background: #ffe0a3; opacity: 0; }
 

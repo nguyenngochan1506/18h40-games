@@ -228,6 +228,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                 let target = match &message {
                     ClientMessage::CreateRoom { nickname, game, .. } => state.registry.create(nickname, *game),
                     ClientMessage::JoinRoom { room_code, .. } | ClientMessage::RejoinRoom { room_code, .. } => state.registry.find(room_code).ok_or(ErrorCode::RoomNotFound),
+                    ClientMessage::TablePresence { .. } if room.is_none() => continue,
                     _ => room.clone().ok_or(ErrorCode::NotInRoom),
                 };
                 match target {

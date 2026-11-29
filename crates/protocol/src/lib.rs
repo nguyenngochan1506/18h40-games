@@ -5,7 +5,7 @@ pub mod werewolf;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +32,20 @@ pub enum GameAction {
     Uno(uno::Action),
     Werewolf(::werewolf::Action),
     Cats(::cats::Action),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "game", content = "payload", rename_all = "snake_case")]
+pub enum GameTablePresence {
+    Bang(Option<bang::BangCameraLook>),
+}
+
+impl GameTablePresence {
+    pub fn reset(self) -> Self {
+        match self {
+            Self::Bang(_) => Self::Bang(None),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -81,6 +95,10 @@ pub enum ClientMessage {
     VoiceLeave {
         v: u32,
         nonce: u32,
+    },
+    TablePresence {
+        v: u32,
+        presence: GameTablePresence,
     },
     CreateRoom {
         v: u32,
@@ -134,6 +152,11 @@ pub enum ClientMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
 pub enum ServerMessage {
+    TablePresence {
+        v: u32,
+        player: usize,
+        presence: GameTablePresence,
+    },
     GameStarted {
         v: u32,
         seq: u32,
@@ -322,6 +345,8 @@ mod tests {
             json!({"v":PROTOCOL_VERSION,"type":"take_seat"}),
             json!({"v":PROTOCOL_VERSION,"type":"voice_token","nonce":1}),
             json!({"v":PROTOCOL_VERSION,"type":"voice_leave","nonce":2}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","presence":{"game":"bang","payload":{"yaw":40,"pitch":-35,"dx":4,"dz":-27}}}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","presence":{"game":"bang","payload":null}}),
             json!({"v":PROTOCOL_VERSION,"type":"change_game","game":"uno"}),
             json!({"v":PROTOCOL_VERSION,"type":"start_game"}),
             json!({"v":PROTOCOL_VERSION,"type":"end_game"}),
@@ -343,6 +368,8 @@ mod tests {
             json!({"v":PROTOCOL_VERSION,"type":"joined","room_code":"ABCDE","token":"secret","room":room,"game":null,"voice_enabled":false}),
             json!({"v":PROTOCOL_VERSION,"type":"room_state","room":room}),
             json!({"v":PROTOCOL_VERSION,"type":"left"}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":{"yaw":40,"pitch":-35,"dx":4,"dz":-27}}}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":null}}),
         ] {
             let message: ServerMessage = serde_json::from_value(value.clone()).unwrap();
             assert_eq!(serde_json::to_value(message).unwrap(), value);
@@ -640,6 +667,23 @@ mod tests {
                 .unwrap(),
             joined
         );
+    }
+
+    #[test]
+    fn bang_first_person_defaults_off_and_only_accepts_booleans() {
+        let mut settings = json!({"game":"bang","payload":{
+            "mode":"classic","roles":{"deputy":0,"outlaw":2,"renegade":1},"expansions":[]
+        }});
+        let old: GameSettings = serde_json::from_value(settings.clone()).unwrap();
+        assert_eq!(old, GameSettings::Bang(::bang::GameConfig::default()));
+        assert_eq!(serde_json::to_value(old).unwrap(), settings);
+        settings["payload"]["first_person"] = json!(true);
+        let enabled = serde_json::from_value::<GameSettings>(settings.clone()).unwrap();
+        assert_eq!(serde_json::to_value(enabled).unwrap(), settings);
+        for invalid in [json!("true"), json!(1), Value::Null] {
+            settings["payload"]["first_person"] = invalid;
+            assert!(serde_json::from_value::<GameSettings>(settings.clone()).is_err());
+        }
     }
 
     #[test]

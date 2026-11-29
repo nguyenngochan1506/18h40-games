@@ -168,6 +168,51 @@ test('BANG action limit draft follows room_state and omits the unlimited setting
   assert.equal(fx.container.querySelector(apply), null);
 });
 
+test('the waiting host can apply first-person mode and guests see it read-only', async t => {
+  const fx = await mount(t, '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  const { room } = session;
+  assert.equal(room.settings.game, 'bang');
+  const enabled = { ...room, settings: { game: 'bang' as const, payload: { ...room.settings.payload, first_person: true } } };
+  await fx.receive(session);
+
+  const selector = 'input[name="first-person"]';
+  const apply = '.room-settings button[type="submit"]';
+  const checkbox = () => fx.container.querySelector<HTMLInputElement>(selector)!;
+  assert.equal(checkbox().labels?.[0]?.querySelector('strong')?.textContent, 'Góc nhìn thứ nhất (Thử nghiệm)');
+  assert.equal(checkbox().checked, false);
+  await fx.click(selector);
+  assert.equal(checkbox().checked, true);
+  assert.equal(fx.connection.commands().length, 1);
+  await fx.click(apply);
+  assert.deepEqual(fx.connection.commands().at(-1), { v: PROTOCOL_VERSION, type: 'update_settings', settings: enabled.settings });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: enabled });
+
+  await fx.click(selector);
+  await fx.click(apply);
+  assert.deepEqual(fx.connection.commands().at(-1), { v: PROTOCOL_VERSION, type: 'update_settings', settings: room.settings });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: { ...enabled, you: '2' } });
+  assert.equal(checkbox().checked, true);
+  assert.ok(checkbox().closest('fieldset')?.disabled);
+  assert.equal(fx.container.querySelector(apply), null);
+});
+
+test('a room using first-person mode falls back to the 2D board without WebGL 2', async t => {
+  const fx = await mount(t, '/r/ABCDE', saved);
+  t.mock.method(dom.HTMLCanvasElement.prototype, 'getContext', () => null);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  assert.equal(session.room.settings.game, 'bang');
+  const room = { ...session.room, phase: 'playing' as const,
+    settings: { game: 'bang' as const, payload: { ...session.room.settings.payload, first_person: true } } };
+  await fx.receive({ ...session, room, game: { ...demoGame, view: { game: 'bang', payload: demoGame.view } } });
+  for (let turn = 0; !fx.container.querySelector('.board-render-notice') && turn < 10; turn++) await fx.tick();
+  assert.equal(fx.container.querySelector('.board-render-notice')?.textContent, 'Máy bạn không hỗ trợ 3D, đang dùng giao diện 2D');
+  assert.ok(fx.container.querySelector('.cinematic .own-hand button[data-card-id]'));
+  assert.equal(fx.container.querySelector('.first-person-board'), null);
+});
+
 test('only a waiting host can request a new game and the room follows the server snapshot', async t => {
   const { registry } = await vite.ssrLoadModule('/src/games/registry.ts');
   const fx = await mount(t, '/r/ABCDE', saved);

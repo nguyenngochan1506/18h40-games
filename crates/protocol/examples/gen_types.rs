@@ -1,7 +1,7 @@
 use protocol::{
     ClientMessage, ErrorCode, GameAction, GameDelta, GameKind, GameSeat, GameSettings,
-    GameSnapshot, GameView, Member, PROTOCOL_VERSION, Phase, Role, RoomView, ServerMessage,
-    VoiceError, VoiceTokenResult,
+    GameSnapshot, GameTablePresence, GameView, Member, PROTOCOL_VERSION, Phase, Role, RoomView,
+    ServerMessage, VoiceError, VoiceTokenResult,
 };
 use std::{fs, path::Path};
 use ts_rs::TS;
@@ -86,6 +86,8 @@ fn main() -> std::io::Result<()> {
         protocol::cats::CatsView::decl(&config),
         GameSettings::decl(&config),
         GameAction::decl(&config),
+        protocol::bang::BangCameraLook::decl(&config),
+        GameTablePresence::decl(&config),
         GameDelta::decl(&config),
         ErrorCode::decl(&config),
         Phase::decl(&config),

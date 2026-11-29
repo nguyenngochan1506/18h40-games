@@ -1116,6 +1116,43 @@ async fn blind_hand_slots_authorize_actor_keep_maps_private_and_resume_or_timeou
     }
 }
 
+#[tokio::test]
+async fn bang_first_person_is_broadcast_and_can_only_be_set_by_the_waiting_host() {
+    let server = TestServer::new(Config::default()).await;
+    let (mut host, joined) = server.create("Host").await;
+    let code = joined["room_code"].as_str().unwrap();
+    assert!(joined["room"]["settings"]["payload"]["first_person"].is_null());
+    let (mut guest, _) = server.join(code, "Guest").await;
+    let mut config = bang::GameConfig {
+        first_person: true,
+        ..Default::default()
+    };
+    let update = json!({"type":"update_settings","settings":{"game":"bang","payload":config}});
+    guest.send(update.clone()).await;
+    guest.error("not_host").await;
+    host.send(update).await;
+    for client in [&mut host, &mut guest] {
+        client
+            .state(|room| room["settings"]["payload"]["first_person"] == true)
+            .await;
+    }
+    let (_third, third) = server.join(code, "P3").await;
+    let (_fourth, fourth) = server.join(code, "P4").await;
+    assert_eq!(third["room"]["settings"]["payload"]["first_person"], true);
+    assert_eq!(fourth["room"]["settings"]["payload"]["first_person"], true);
+    host.send(json!({"type":"start_game"})).await;
+    host.until("game_started").await;
+    config.first_person = false;
+    host.send(json!({"type":"update_settings","settings":{"game":"bang","payload":config}}))
+        .await;
+    host.error("wrong_phase").await;
+    let (_, spectator) = server.join(code, "Watcher").await;
+    assert_eq!(
+        spectator["room"]["settings"]["payload"]["first_person"],
+        true
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn bang_reports_the_remaining_action_clock_on_start_update_and_rejoin() {
     let server = TestServer::new(Config {

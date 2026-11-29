@@ -1,11 +1,16 @@
 import { cards, characters, roles } from './i18n.ts';
 import type { CardKind, Character, BangRole } from '../../generated/protocol.ts';
-import { assetUrl, cardFiles } from './scene/assetMap.ts';
+import { assetUrl, cardFiles, characterFiles } from './scene/assetMap.ts';
 
 export function tooltipContent(key: string): { title: string; text: string; image?: string } | null {
   const [type, value, max] = key.split(':');
   if (type === 'card' && Object.hasOwn(cards, value)) { const kind = value as CardKind, card = cards[kind]; return { title: card.name, text: card.effect, image: assetUrl(cardFiles[kind]) }; }
-  if (type === 'character' && Object.hasOwn(characters, value)) { const character = characters[value as Character]; return { title: character.name, text: character.ability }; }
+  if ((type === 'character' || type === 'character-card') && Object.hasOwn(characters, value)) {
+    const kind = value as Character;
+    const character = characters[kind];
+    const content = { title: character.name, text: character.ability };
+    return type === 'character-card' ? { ...content, image: assetUrl(characterFiles[kind]) } : content;
+  }
   if (type === 'role') {
     if (Object.hasOwn(roles, value)) { const role = roles[value as BangRole]; return { title: role.name, text: role.description }; }
     if (value === 'hidden') return { title: 'Vai chưa lộ', text: 'Vai của người chơi này đang được giữ kín.' };

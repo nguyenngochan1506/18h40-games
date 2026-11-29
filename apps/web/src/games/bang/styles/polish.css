@@ -52,3 +52,53 @@
 .game-bang .cinematic .hand-tray .hand-cards { overflow: visible; }
 .game-bang .cinematic .hand-tray { overflow: visible; }
 .game-bang .bang-board .decision-overlay .check-controls .action { min-height: 44px; width: 100%; font-size: 16px; }
+.game-bang [data-receivable] { cursor: grab; user-select: none; }
+.game-bang [data-receive-source] { opacity: 0; }
+.game-bang .receive-drag { z-index: 2100001; object-fit: contain; cursor: grabbing; }
+.game-bang [data-receive-ready], .game-bang .cost-drop-ready {
+  outline: 2px solid #e1ae59;
+  outline-offset: 3px;
+}
+.game-bang [data-receive-over], .game-bang .cost-drop-over {
+  outline-color: #fff0ad;
+  box-shadow: 0 0 18px #ffe394;
+}
+.game-bang .decision-progress {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 4px;
+}
+.game-bang .decision-progress button {
+  border: 1px solid #795d3e; border-radius: 4px;
+  padding: 3px 7px; background: #302016; color: #e9d7ba; font: inherit;
+}
+.game-bang .decision-progress button[aria-current="step"] { border-color: #f0c46a; background: #604321; color: #fff3c6; }
+.game-bang .decision-progress button[data-done], .game-bang .seat-choice-check { color: #b5dda2; }
+.game-bang .name-ribbon:has(.seat-choice-check) { padding-right: 18px; }
+.game-bang .name-ribbon .seat-choice-check { position: absolute; right: 6px; bottom: 1px; color: #22401a; }
+.game-bang .game-card[data-discard-choice] { box-shadow: 0 0 0 1px #f0c46a, 0 0 7px #e1ae5977; }
+.game-bang .discard-choice-mark {
+  position: absolute; left: 50%; bottom: 20%; transform: translateX(-50%);
+  z-index: 1; padding: 1px 4px; background: #84291f; color: #fff1cc;
+  border: 1px solid #d98369; border-radius: 3px; font: 700 11px/1.35 system-ui, sans-serif; pointer-events: none;
+}
+.game-bang .seat-hand-choice {
+  position: relative; z-index: 4; display: block; margin: 4px auto;
+  width: 28px; height: 40px; padding: 0; background: #67432c;
+  border: 1px solid #deb56d; border-radius: 3px; box-shadow: 2px 2px #ae7849, 4px 4px #744a2f;
+}
+.game-bang .seat-hand-choice img { width: 100%; height: 100%; object-fit: cover; }
+.game-bang .seat-hand-choice[aria-pressed="true"] { outline: 2px solid #ffe18d; outline-offset: 2px; }
+.game-bang .cinematic .seat-hand-choice { position: absolute; left: 5%; top: 5%; }
+.game-bang .cinematic .own-hand-choice { top: 22px; left: 8px; }
+.game-bang .seat-quick-picks {
+  display: flex; gap: 7px; align-items: center; justify-content: safe center;
+  width: 100%; min-width: 0; overflow: auto hidden; padding: 6px 4px;
+}
+.game-bang .seat-quick-picks :is(.game-card, .seat-quick-back) {
+  flex: 0 0 52px; width: 52px; height: 76px; min-height: 0; padding: 0;
+}
+.game-bang .seat-quick-picks .card-name { display: none; }
+.game-bang .seat-quick-back {
+  background: #68462a; border: 2px solid #c49b60; border-radius: 4px; overflow: hidden;
+}
+.game-bang .seat-quick-back img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.game-bang .seat-quick-picks [aria-pressed="true"] { outline: 2px solid #8a572c; outline-offset: 2px; }

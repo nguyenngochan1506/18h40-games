@@ -678,3 +678,156 @@ async fn disabled_games_and_mismatched_settings_reject_without_fallback() {
     client.send(json!({"type":"ping","nonce":8})).await;
     assert_eq!(client.until("pong").await["nonce"], 8);
 }
+
+fn bang_presence(payload: Value) -> Value {
+    json!({"type":"table_presence","presence":{"game":"bang","payload":payload}})
+}
+
+async fn camera_fence(client: &mut support::Client) {
+    client.send(json!({"type":"ping","nonce":42})).await;
+    loop {
+        let value = client.receive().await;
+        assert_ne!(value["type"], "table_presence", "Unexpected pose: {value}");
+        assert_ne!(value["type"], "error", "Unexpected error: {value}");
+        if value["type"] == "pong" {
+            return;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn table_presence_is_scoped_validated_rate_limited_and_resets_immediately() {
+    let server = TestServer::new(Config::default()).await;
+    for enabled in [false, true] {
+        let (mut host, joined) = server.create("Host").await;
+        let room = code(&joined);
+        let (mut observer, _) = server.join(room, "Observer").await;
+        let (mut third, _) = server.join(room, "Third").await;
+        let (_fourth, _) = server.join(room, "Fourth").await;
+        let mut settings = host
+            .state(|room| room["members"].as_array().unwrap().len() == 4)
+            .await["settings"]
+            .clone();
+        settings["payload"]["first_person"] = json!(enabled);
+        host.send(json!({"type":"update_settings","settings":settings}))
+            .await;
+        host.state(|room| {
+            room["settings"]["payload"]["first_person"]
+                .as_bool()
+                .unwrap_or(false)
+                == enabled
+        })
+        .await;
+        host.send(bang_presence(json!({"yaw":25,"pitch":-20,"dx":0,"dz":0})))
+            .await;
+        camera_fence(&mut host).await;
+        camera_fence(&mut observer).await;
+
+        host.send(json!({"type":"start_game"})).await;
+        let started = host.until("game_started").await;
+        let player = started["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|seat| seat["member_id"] == you(&joined))
+            .unwrap()["player_id"]
+            .clone();
+        let (mut spectator, watched) = server.join(room, "Spectator").await;
+        assert_eq!(member(&watched["room"], you(&watched))["role"], "spectator");
+        let (mut outsider, _) = server.create("Outsider").await;
+
+        spectator
+            .send(bang_presence(json!({"yaw":30,"pitch":-20,"dx":0,"dz":0})))
+            .await;
+        camera_fence(&mut spectator).await;
+        for (yaw, pitch) in [
+            (-105, -20),
+            (105, -20),
+            (6, -20),
+            (0, -90),
+            (0, 10),
+            (0, -31),
+        ] {
+            host.send(bang_presence(
+                json!({"yaw":yaw,"pitch":pitch,"dx":0,"dz":0}),
+            ))
+            .await;
+        }
+        for (dx, dz) in [(-23, -20), (23, -20), (0, 1), (0, -66)] {
+            host.send(bang_presence(json!({"yaw":0,"pitch":-20,"dx":dx,"dz":dz})))
+                .await;
+        }
+        for field in ["dx", "dz"] {
+            for invalid in [json!(0.5), json!("0"), Value::Null] {
+                let mut look = json!({"yaw":0,"pitch":-20,"dx":0,"dz":0});
+                look[field] = invalid;
+                host.send(bang_presence(look)).await;
+                host.error("invalid_message").await;
+            }
+        }
+        camera_fence(&mut host).await;
+        camera_fence(&mut observer).await;
+
+        let look = json!({"yaw":40,"pitch":-35,"dx":4,"dz":-27});
+        host.send(bang_presence(look.clone())).await;
+        host.send(bang_presence(json!({"yaw":60,"pitch":5,"dx":0,"dz":0})))
+            .await;
+        host.send(bang_presence(Value::Null)).await;
+        host.send(bang_presence(Value::Null)).await;
+        camera_fence(&mut host).await;
+        camera_fence(&mut outsider).await;
+        if !enabled {
+            camera_fence(&mut observer).await;
+            continue;
+        }
+        for recipient in [&mut observer, &mut third, &mut spectator] {
+            let message = recipient.until("table_presence").await;
+            assert_eq!(message["player"], player);
+            assert_eq!(message["presence"], json!({"game":"bang","payload":look}));
+            assert!(message.get("seq").is_none());
+            let reset = recipient.until("table_presence").await;
+            assert_eq!(reset["player"], player);
+            assert_eq!(reset["presence"], json!({"game":"bang","payload":null}));
+            camera_fence(recipient).await;
+        }
+
+        tokio::time::advance(Duration::from_millis(150)).await;
+        let latest = json!({"yaw":-80,"pitch":-85,"dx":-22,"dz":-65});
+        host.send(bang_presence(latest.clone())).await;
+        assert_eq!(
+            observer.until("table_presence").await["presence"]["payload"],
+            latest
+        );
+        let (mut late, joined_late) = server.join(room, "Late").await;
+        assert_eq!(joined_late["game"]["seq"], 0);
+        camera_fence(&mut late).await;
+
+        let mut replacement = server.connect().await;
+        replacement
+            .send(json!({"type":"rejoin_room","room_code":room,"token":joined["token"]}))
+            .await;
+        assert_eq!(replacement.until("joined").await["game"]["seq"], 0);
+        assert_eq!(
+            observer.until("table_presence").await["presence"]["payload"],
+            Value::Null
+        );
+        let newest = json!({"yaw":-20,"pitch":5,"dx":0,"dz":0});
+        replacement.send(bang_presence(newest.clone())).await;
+        assert_eq!(
+            observer.until("table_presence").await["presence"]["payload"],
+            newest
+        );
+    }
+
+    let mut host = server.connect().await;
+    host.send(json!({"type":"create_room","game":"cats","nickname":"Host"}))
+        .await;
+    let joined = host.until("joined").await;
+    let (mut other_game, _) = server.join(code(&joined), "Other").await;
+    host.send(json!({"type":"start_game"})).await;
+    host.until("game_started").await;
+    host.send(bang_presence(json!({"yaw":0,"pitch":-20,"dx":0,"dz":0})))
+        .await;
+    camera_fence(&mut host).await;
+    camera_fence(&mut other_game).await;
+}

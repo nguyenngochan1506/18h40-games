@@ -66,6 +66,21 @@ function SettingsEditor({ settings, players, maxPlayers, editable, onChange }: {
       </label>)}</div>
       <p id="action-limit-hint" className="settings-hint">Hết giờ, hệ thống tự kết thúc lượt, bỏ qua đỡ đòn hoặc lật, chọn, rút, bỏ bài tùy tình huống.</p>
     </fieldset>
+    <fieldset disabled={!editable}>
+      <legend>Giao diện bàn</legend>
+      <div className="room-mode-options"><label className={draft.first_person ? 'is-selected' : ''}>
+        <input type="checkbox" name="first-person" checked={draft.first_person === true} aria-labelledby="first-person-label" aria-describedby="first-person-hint" onChange={event => {
+          setError(null);
+          if (event.target.checked) setDraft({ ...draft, first_person: true });
+          else {
+            const next = { ...draft };
+            delete next.first_person;
+            setDraft(next);
+          }
+        }} />
+        <span><strong id="first-person-label">Góc nhìn thứ nhất (Thử nghiệm)</strong><small id="first-person-hint">Cả phòng dùng bàn 3D trên máy hỗ trợ.</small></span>
+      </label></div>
+    </fieldset>
     <fieldset disabled={!editable || players < 4} aria-describedby="role-total role-settings-hint">
       <legend>Phân vai</legend>
       <p className="fixed-sheriff">Cảnh sát trưởng <strong>1</strong></p>

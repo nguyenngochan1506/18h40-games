@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { tableShortcut, tooltipContent, tooltipPosition } from './tablePolish.ts';
-import { cardFiles, characterFiles, landscapeScenes } from './scene/assetMap.ts';
+import { assetUrl, cardFiles, characterFiles, landscapeScenes } from './scene/assetMap.ts';
 import { gameSceneImages } from './scene/sceneImages.ts';
 import { demoGame } from './demo/demo.ts';
 
@@ -35,6 +35,12 @@ test('Vietnamese tooltips cover all 44 card kinds, 31 characters, every role and
   assert.equal(tooltipContent('card:bang')?.title, 'BANG!');
   for (const kind of Object.keys(cardFiles)) assert.ok(tooltipContent(`card:${kind}`)?.image?.startsWith('/bang/'));
   assert.equal(tooltipContent('character:slab_the_killer')?.image, undefined);
+  for (const character of Object.keys(characterFiles) as Array<keyof typeof characterFiles>) {
+    assert.deepEqual(tooltipContent(`character-card:${character}`), {
+      ...tooltipContent(`character:${character}`), image: assetUrl(characterFiles[character]),
+    });
+  }
+  assert.equal(tooltipContent('character-card:constructor'), null);
   assert.equal(tooltipContent('card:back'), null);
   assert.match(tooltipContent('character:slab_the_killer')!.text, /2 lá Missed!/);
   for (const role of ['sheriff', 'deputy', 'outlaw', 'renegade', 'hidden']) assert.ok(tooltipContent(`role:${role}`));

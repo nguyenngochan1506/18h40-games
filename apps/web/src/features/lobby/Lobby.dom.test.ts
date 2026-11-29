@@ -152,7 +152,8 @@ test('room settings are read-only to guests and reset a host draft on a seat-cou
   assert.equal(container.querySelector<HTMLInputElement>('#role-outlaw')!.value, '2');
   assert.match(container.querySelector('#role-total')!.textContent!, /5\/5 người · Hợp lệ/);
   await act(async () => root.render(createElement(Room, { ...props, room: { ...room, you: '2' } })));
-  assert.equal(container.querySelectorAll('.room-settings fieldset:disabled').length, 4);
+  const fields = [...container.querySelectorAll<HTMLFieldSetElement>('.room-settings fieldset')];
+  assert.ok(fields.length > 0 && fields.every(field => field.disabled));
   assert.equal(container.querySelector('.room-settings button[type="submit"]'), null);
   assert.equal(sent.length, 0);
 });

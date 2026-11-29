@@ -4,7 +4,8 @@ mod uno;
 mod werewolf;
 
 use protocol::{
-    ErrorCode, GameAction, GameKind, GameSeat, GameSettings, GameSnapshot, GameView, ServerMessage,
+    ErrorCode, GameAction, GameKind, GameSeat, GameSettings, GameSnapshot, GameTablePresence,
+    GameView, ServerMessage,
 };
 use tokio::time::Instant;
 
@@ -15,6 +16,13 @@ pub(crate) trait GameModule: Sync {
     fn default_settings(&self) -> GameSettings;
     fn validate_settings(&self, settings: &GameSettings, players: usize) -> Result<(), ErrorCode>;
     fn adjust_settings(&self, settings: &mut GameSettings, players: usize);
+    fn accepts_table_presence(
+        &self,
+        _settings: &GameSettings,
+        _presence: GameTablePresence,
+    ) -> bool {
+        false
+    }
     fn start(
         &self,
         seats: Vec<GameSeat>,

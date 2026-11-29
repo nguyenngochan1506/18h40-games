@@ -1,8 +1,8 @@
 use super::{GameModule, GameSession};
 use ::bang::{Action, Decision, Event, GameConfig, GameState, PlayerId, RoleCounts};
 use protocol::{
-    ErrorCode, GameAction, GameDelta, GameSeat, GameSettings, GameView, PROTOCOL_VERSION,
-    ServerMessage,
+    ErrorCode, GameAction, GameDelta, GameSeat, GameSettings, GameTablePresence, GameView,
+    PROTOCOL_VERSION, ServerMessage,
     bang::{BangEvents, BangView},
 };
 use rand::SeedableRng;
@@ -49,6 +49,14 @@ impl GameModule for Module {
         if let GameSettings::Bang(settings) = settings {
             settings.roles = RoleCounts::standard(players);
         }
+    }
+
+    fn accepts_table_presence(&self, settings: &GameSettings, presence: GameTablePresence) -> bool {
+        matches!(settings, GameSettings::Bang(settings) if settings.first_person)
+            && matches!(presence, GameTablePresence::Bang(look) if look.is_none_or(|look|
+                (-100..=100).contains(&look.yaw) && look.yaw % 5 == 0
+                    && (-85..=5).contains(&look.pitch) && look.pitch % 5 == 0
+                    && (-22..=22).contains(&look.dx) && (-65..=0).contains(&look.dz)))
     }
 
     fn start(

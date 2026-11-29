@@ -57,6 +57,7 @@ fn timer_room(phase: Phase, online: bool) -> (Room, mpsc::Receiver<ServerMessage
                 offline_since: (!online).then_some(now),
                 voice: None,
                 last_voice_grant: None,
+                table_presence: TablePresenceState::default(),
             },
             MemberState {
                 view: Member {
@@ -70,6 +71,7 @@ fn timer_room(phase: Phase, online: bool) -> (Room, mpsc::Receiver<ServerMessage
                 offline_since: Some(now),
                 voice: None,
                 last_voice_grant: None,
+                table_presence: TablePresenceState::default(),
             },
         ],
         next_id: 3,
@@ -212,6 +214,7 @@ async fn starting_with_mismatched_roles_rejects_without_repairing_settings() {
             offline_since: None,
             voice: None,
             last_voice_grant: None,
+            table_presence: TablePresenceState::default(),
         });
     }
     room.settings = GameSettings::Bang(bang::GameConfig {
@@ -260,6 +263,7 @@ async fn changing_game_broadcasts_the_new_room_and_preserves_rejoin() {
         offline_since: None,
         voice: None,
         last_voice_grant: None,
+        table_presence: TablePresenceState::default(),
     });
     room.next_id = 4;
     let previous = room.view("1");
