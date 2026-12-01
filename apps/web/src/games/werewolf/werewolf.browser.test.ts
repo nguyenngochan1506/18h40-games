@@ -358,7 +358,7 @@ test('Mọi ghế có thể chọn đều bấm được ở tâm nút, không b
   // Viền "đang nói" phải còn thấy khi ghế đang ở trạng thái chọn được (bỏ phiếu ban ngày).
   await setViewport(1280, 720);
   await render({ players: 8, width: 1280, height: 720, speakers: ['m2'] });
-  const ring = await evaluate<{ speaking: boolean; ringContent: string; ringColor: string; ringWidth: string; border: string; peerBorder: string }>(`(() => {
+  const ring = await evaluate<{ speaking: boolean; ringContent: string; ringColor: string; ringWidth: string; ringAnimation: string; border: string; peerBorder: string }>(`(() => {
     const card = document.querySelector('.ww-seat-card[data-seat-id="2"]');
     const peer = document.querySelector('.ww-seat-card[data-seat-id="3"]');
     const after = getComputedStyle(card, '::after');
@@ -367,6 +367,7 @@ test('Mọi ghế có thể chọn đều bấm được ở tâm nút, không b
       ringContent: after.content,
       ringColor: after.borderTopColor,
       ringWidth: after.borderTopWidth,
+      ringAnimation: after.animationName,
       border: getComputedStyle(card).borderTopColor,
       peerBorder: getComputedStyle(peer).borderTopColor,
     };
@@ -375,5 +376,6 @@ test('Mọi ghế có thể chọn đều bấm được ở tâm nút, không b
   assert.notEqual(ring.ringContent, 'none');
   assert.equal(ring.ringColor, 'rgb(127, 209, 122)');
   assert.notEqual(ring.ringWidth, '0px');
+  assert.equal(ring.ringAnimation, 'ww-speaking-blink');
   assert.equal(ring.border, ring.peerBorder, 'viền ghế chọn được phải giữ nguyên khi đang nói');
 });

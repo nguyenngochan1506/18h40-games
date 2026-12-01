@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import type {
   WerewolfAction,
+  WerewolfDeathCause,
   WerewolfNightStep,
   WerewolfPlayerId,
   WerewolfPublicPhase,
@@ -14,6 +16,7 @@ import RoleCard from './RoleCard.tsx';
 import { ROLE_ORDER, ROLES, teamLabel } from './roles.ts';
 import {
   deathCauseLabel,
+  deathShortLabel,
   initialWerewolfState,
   nightStepLabel,
   receiveFrame,
@@ -27,6 +30,21 @@ import './styles.css';
 
 const noVoice = () => null;
 const noSubscription = () => () => {};
+
+type FxTone = 'vote' | 'wolf' | 'protect' | 'seer' | 'witch' | 'lover' | 'hunter' | 'royal' | 'danger';
+type SeatCallout = { seq: number; text: string; tone: FxTone };
+type DeathFx = { seq: number; cause: WerewolfDeathCause };
+type PhaseBanner = { id: number; text: string; tone: 'night' | 'day' | 'danger' | 'victory' };
+
+function pruneSeq<T extends { seq: number }>(record: Record<number, T>, seq: number): Record<number, T> {
+  let changed = false;
+  const next: Record<number, T> = {};
+  for (const [key, val] of Object.entries(record)) {
+    if (val.seq === seq) changed = true;
+    else next[Number(key)] = val;
+  }
+  return changed ? next : record;
+}
 
 function phaseTitle(
   phase: WerewolfPublicPhase,
@@ -154,6 +172,11 @@ export default function Board(props: GameBoardProps) {
   const [selectedTargets, setSelectedTargets] = useState<WerewolfPlayerId[]>([]);
   const [alphaInfect, setAlphaInfect] = useState(false);
   const [witchHeal, setWitchHeal] = useState(false);
+  const [recentDeaths, setRecentDeaths] = useState<Record<number, DeathFx>>({});
+  const [recentActors, setRecentActors] = useState<Record<number, SeatCallout>>({});
+  const [recentTargets, setRecentTargets] = useState<Record<number, SeatCallout>>({});
+  const [phaseBanner, setPhaseBanner] = useState<PhaseBanner | null>(null);
+  const fxTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
     if (!frame || sync.desynced) return;
@@ -183,6 +206,126 @@ export default function Board(props: GameBoardProps) {
     setAlphaInfect(false);
     setWitchHeal(false);
   }, [resetKey]);
+
+  useEffect(() => () => {
+    for (const timer of fxTimersRef.current) window.clearTimeout(timer);
+    fxTimersRef.current = [];
+  }, []);
+
+  const latestEvents = state.latestEvents;
+  const latestGame = state.game;
+  useEffect(() => {
+    if (!latestEvents || !latestGame) return;
+    const { seq, events } = latestEvents;
+    const seats = latestGame.seats;
+    const selfId = selectPlayerView(latestGame.view)?.you ?? null;
+    const deaths: Record<number, DeathFx> = {};
+    const actors: Record<number, SeatCallout> = {};
+    const targets: Record<number, SeatCallout> = {};
+    let banner: PhaseBanner | null = null;
+
+    for (const event of events) {
+      switch (event.type) {
+        case 'player_died':
+          deaths[event.player] = { seq, cause: event.cause };
+          banner = { id: seq, text: `${seatName(seats, event.player)} đã ${deathCauseLabel(event.cause)}`, tone: 'danger' };
+          break;
+        case 'day_voted':
+          actors[event.voter] = {
+            seq,
+            text: event.target === null ? 'Phiếu trắng' : `Bầu ${seatName(seats, event.target)}`,
+            tone: 'vote',
+          };
+          if (event.target !== null) {
+            targets[event.target] = { seq, text: 'Bị bỏ phiếu', tone: 'vote' };
+          }
+          break;
+        case 'wolf_voted':
+          actors[event.wolf] = { seq, text: event.infect ? 'Cắn & Biến Sói' : 'Chọn cắn', tone: 'wolf' };
+          targets[event.target] = { seq, text: 'Mục tiêu Sói', tone: 'wolf' };
+          break;
+        case 'bodyguard_protected':
+          if (selfId !== null) actors[selfId] = { seq, text: 'Đang che chắn', tone: 'protect' };
+          targets[event.target] = { seq, text: 'Được bảo vệ', tone: 'protect' };
+          break;
+        case 'seer_inspected':
+          if (selfId !== null) actors[selfId] = { seq, text: 'Đã soi', tone: 'seer' };
+          targets[event.target] = {
+            seq,
+            text: event.is_wolf ? 'Soi: MA SÓI!' : 'Soi: Dân lành',
+            tone: event.is_wolf ? 'wolf' : 'seer',
+          };
+          break;
+        case 'sorcerer_inspected':
+          if (selfId !== null) actors[selfId] = { seq, text: 'Đã dò tìm', tone: 'seer' };
+          targets[event.target] = {
+            seq,
+            text: event.is_seer ? 'Là Tiên Tri!' : 'Không phải Tiên Tri',
+            tone: 'seer',
+          };
+          break;
+        case 'witch_used_heal':
+          if (selfId !== null) actors[selfId] = { seq, text: 'Dùng bình Cứu', tone: 'protect' };
+          targets[event.target] = { seq, text: 'Được cứu sống', tone: 'protect' };
+          break;
+        case 'witch_used_poison':
+          if (selfId !== null) actors[selfId] = { seq, text: 'Dùng bình Độc', tone: 'witch' };
+          targets[event.target] = { seq, text: 'Trúng độc!', tone: 'witch' };
+          break;
+        case 'lovers_linked':
+          if (selfId !== null) actors[selfId] = { seq, text: 'Ghép đôi', tone: 'lover' };
+          targets[event.first] = { seq, text: '♥ Tình Nhân', tone: 'lover' };
+          targets[event.second] = { seq, text: '♥ Tình Nhân', tone: 'lover' };
+          break;
+        case 'prince_revealed':
+          actors[event.player] = { seq, text: 'Lật bài Hoàng Tử!', tone: 'royal' };
+          banner = { id: seq, text: `${seatName(seats, event.player)} là Hoàng Tử — miễn án treo cổ!`, tone: 'day' };
+          break;
+        case 'hunter_triggered':
+          actors[event.hunter] = { seq, text: '⚔ Giương nỏ!', tone: 'hunter' };
+          banner = { id: seq, text: `Thợ Săn ${seatName(seats, event.hunter)} đang chọn mục tiêu kéo theo!`, tone: 'danger' };
+          break;
+        case 'night_started':
+          banner = { id: seq, text: `Đêm ${event.night} buông xuống`, tone: 'night' };
+          break;
+        case 'day_started':
+          banner = { id: seq, text: `Bình minh ngày ${event.day}`, tone: 'day' };
+          break;
+        case 'dawn_peaceful':
+          banner = { id: seq, text: `Bình minh ngày ${event.day} — Đêm qua bình yên!`, tone: 'day' };
+          break;
+        case 'game_over':
+          banner = { id: seq, text: winnerLabel(event.winner), tone: 'victory' };
+          break;
+        default:
+          break;
+      }
+    }
+
+    if (Object.keys(deaths).length > 0) {
+      setRecentDeaths(prev => ({ ...prev, ...deaths }));
+      const t = window.setTimeout(() => setRecentDeaths(prev => pruneSeq(prev, seq)), 2600);
+      fxTimersRef.current.push(t);
+    }
+    if (Object.keys(actors).length > 0) {
+      setRecentActors(prev => ({ ...prev, ...actors }));
+      const t = window.setTimeout(() => setRecentActors(prev => pruneSeq(prev, seq)), 2000);
+      fxTimersRef.current.push(t);
+    }
+    if (Object.keys(targets).length > 0) {
+      setRecentTargets(prev => ({ ...prev, ...targets }));
+      const t = window.setTimeout(() => setRecentTargets(prev => pruneSeq(prev, seq)), 1800);
+      fxTimersRef.current.push(t);
+    }
+    if (banner && props.fxEnabled) {
+      setPhaseBanner(banner);
+      const bannerId = banner.id;
+      const t = window.setTimeout(() => {
+        setPhaseBanner(prev => (prev?.id === bannerId ? null : prev));
+      }, 2400);
+      fxTimersRef.current.push(t);
+    }
+  }, [latestEvents, latestGame, props.fxEnabled]);
 
   const hasGame = Boolean(game);
   useEffect(() => {
@@ -504,6 +647,7 @@ export default function Board(props: GameBoardProps) {
   }
 
   return (
+    <MotionConfig reducedMotion={props.fxEnabled ? 'user' : 'always'}>
     <section
       className={[
         'game-werewolf',
@@ -582,7 +726,7 @@ export default function Board(props: GameBoardProps) {
           <div className="ww-campfire-glow" aria-hidden="true" />
 
           {/* Upper-Center Phase + Action Controls (keeps central campfire visible) */}
-          <div ref={centerRef} className="ww-table-center">
+          <div ref={centerRef} className={`ww-table-center${canAct ? ' is-my-turn' : ''}`}>
             <div className="ww-phase-pill">
               <span className="ww-phase-icon" aria-hidden="true">
                 {isOver ? '★' : isHunterShot ? '⚔' : isNight ? '☾' : '☀'}
@@ -600,6 +744,22 @@ export default function Board(props: GameBoardProps) {
 
             {renderActionPanel()}
           </div>
+
+          <AnimatePresence>
+            {props.fxEnabled && phaseBanner && (
+              <motion.div
+                key={phaseBanner.id}
+                className={`ww-fx-banner ww-fx-banner-${phaseBanner.tone}`}
+                role="status"
+                initial={{ opacity: 0, y: -12, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                transition={{ type: 'spring', bounce: 0.25, duration: 0.35 }}
+              >
+                {phaseBanner.text}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Villagers Seated on the Ground Around the Campfire */}
           <div className="ww-seats-arena" aria-label="Danh sách người chơi quanh đống lửa">
@@ -622,6 +782,20 @@ export default function Board(props: GameBoardProps) {
                     ? voiceState?.mic === 'on'
                     : voiceState?.micOn.includes(member.id)),
               );
+              const isMyTurnSeat = Boolean(canAct && isMe && !isOver);
+              const isHunterTurnSeat = table.phase.kind === 'hunter_shot' && table.phase.hunter === seat.id;
+              const isActiveTurn = isMyTurnSeat || isHunterTurnSeat;
+              const isWaitingDayVote = table.phase.kind === 'day_vote' && seat.alive && seat.day_vote === null && !isOver;
+              const deathFx = recentDeaths[seat.id];
+              const actorFx = recentActors[seat.id];
+              const targetFx = recentTargets[seat.id];
+              const callout = deathFx
+                ? { key: `death-${deathFx.seq}`, text: deathShortLabel(deathFx.cause), tone: 'danger' as const }
+                : actorFx
+                  ? { key: `actor-${actorFx.seq}`, text: actorFx.text, tone: actorFx.tone }
+                  : targetFx
+                    ? { key: `target-${targetFx.seq}`, text: targetFx.text, tone: targetFx.tone }
+                    : null;
               const actorSrc = tableActorImage(seat.id, pose.view, seat.alive);
               const depthBand = pose.y < 52 ? 'ww-seat-far' : pose.y > 78 ? 'ww-seat-near' : 'ww-seat-mid';
 
@@ -634,6 +808,12 @@ export default function Board(props: GameBoardProps) {
                     depthBand,
                     isMe ? 'is-me-slot' : '',
                     !seat.alive ? 'is-dead-slot' : '',
+                    isSpeaking ? 'is-speaking' : '',
+                    isActiveTurn ? 'is-active-turn' : '',
+                    isHunterTurnSeat ? 'is-hunter-acting' : '',
+                    deathFx ? 'is-just-died' : '',
+                    actorFx ? 'is-acting-fx' : '',
+                    targetFx ? 'is-targeted-fx' : '',
                   ].filter(Boolean).join(' ')}
                   style={{
                     '--seat-x': `${pose.x}%`,
@@ -642,8 +822,23 @@ export default function Board(props: GameBoardProps) {
                     '--card-offset-y': `${pose.cardOffsetY}px`,
                   } as CSSProperties}
                 >
+                  <AnimatePresence>
+                    {callout && (
+                      <motion.div
+                        key={callout.key}
+                        className={`ww-seat-fx-callout ww-fx-tone-${callout.tone}`}
+                        initial={{ opacity: 0, y: 10, scale: 0.85 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -10, scale: 0.92 }}
+                        transition={{ type: 'spring', bounce: 0.3, duration: 0.32 }}
+                      >
+                        {callout.text}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
                   <div
-                    className={`ww-seat-actor-wrap${!seat.alive ? ' is-ghost' : ''}`}
+                    className={`ww-seat-actor-wrap${!seat.alive ? ' is-ghost' : ''}${deathFx ? ' is-just-died' : ''}`}
                     style={{ transform: pose.flip ? 'scaleX(-1)' : undefined }}
                     aria-hidden="true"
                   >
@@ -663,6 +858,9 @@ export default function Board(props: GameBoardProps) {
                       isMe ? 'is-me' : '',
                       isWinner ? 'is-winner' : '',
                       isSpeaking ? 'is-speaking' : '',
+                      isActiveTurn ? 'is-active-turn' : '',
+                      deathFx ? 'is-just-died' : '',
+                      targetFx ? 'is-targeted-fx' : '',
                     ].filter(Boolean).join(' ')}
                   >
                     <div className="ww-seat-card-body">
@@ -690,6 +888,14 @@ export default function Board(props: GameBoardProps) {
                     </div>
 
                     <div className="ww-seat-badges">
+                      {isHunterTurnSeat ? (
+                        <span className="ww-mini-badge ww-mini-hunter-turn">⚔ Đang ngắm bắn</span>
+                      ) : isMyTurnSeat ? (
+                        <span className="ww-mini-badge ww-mini-my-turn">● Lượt của bạn</span>
+                      ) : null}
+                      {isWaitingDayVote && (
+                        <span className="ww-mini-badge ww-mini-waiting">Chờ bỏ phiếu</span>
+                      )}
                       {!hideMyCard && isKnownWolf && !isOver && (
                         <span className="ww-mini-badge ww-mini-wolf">Bầy Sói</span>
                       )}
@@ -843,5 +1049,6 @@ export default function Board(props: GameBoardProps) {
         />
       )}
     </section>
+    </MotionConfig>
   );
 }
