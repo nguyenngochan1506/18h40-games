@@ -871,8 +871,8 @@ export default function Board(props: GameBoardProps) {
                           {isMe && ' (Bạn)'}
                         </span>
                         <span className="ww-seat-status-row">
-                          <span className={`ww-status-dot ${seat.alive ? 'alive' : 'dead'}`}>
-                            {seat.alive ? 'Sống' : 'Đã loại'}
+                          <span className={`ww-status-dot ${seat.alive ? (isWaitingDayVote ? 'alive ww-mini-waiting' : 'alive') : 'dead'}`}>
+                            {!seat.alive ? 'Đã loại' : isWaitingDayVote ? 'Chờ bỏ phiếu' : 'Sống'}
                           </span>
                           {(isMicOn || isSpeaking) && (
                             <span
@@ -893,9 +893,6 @@ export default function Board(props: GameBoardProps) {
                       ) : isMyTurnSeat ? (
                         <span className="ww-mini-badge ww-mini-my-turn">● Lượt của bạn</span>
                       ) : null}
-                      {isWaitingDayVote && (
-                        <span className="ww-mini-badge ww-mini-waiting">Chờ bỏ phiếu</span>
-                      )}
                       {!hideMyCard && isKnownWolf && !isOver && (
                         <span className="ww-mini-badge ww-mini-wolf">Bầy Sói</span>
                       )}

@@ -1214,6 +1214,7 @@
   font-size: 0.68rem;
   font-weight: 600;
   width: fit-content;
+  white-space: nowrap;
   padding: 1px 6px;
   border-radius: 999px;
 }
@@ -1328,14 +1329,14 @@
   color: #9e1b27;
 }
 
-.game-werewolf .ww-mini-waiting {
-  background: rgba(251, 191, 36, 0.18);
+.game-werewolf .ww-status-dot.ww-mini-waiting {
+  background: rgba(251, 191, 36, 0.2);
   color: #fcd34d;
   animation: ww-waiting-dot 1.6s ease-in-out infinite;
 }
 
-.game-werewolf.ww-theme-day .ww-mini-waiting {
-  background: rgba(180, 120, 18, 0.14);
+.game-werewolf.ww-theme-day .ww-status-dot.ww-mini-waiting {
+  background: rgba(180, 120, 18, 0.16);
   color: #8a5308;
 }
 
