@@ -15,6 +15,9 @@ const globals = {
   window: dom,
   document: dom.document,
   navigator: dom.navigator,
+  Element: dom.Element,
+  Node: dom.Node,
+  SVGElement: dom.SVGElement,
   HTMLElement: dom.HTMLElement,
   HTMLDialogElement: dom.HTMLDialogElement,
   KeyboardEvent: dom.KeyboardEvent,
@@ -592,4 +595,188 @@ test('Settings allows host to adjust roles before 5 players join and exposes cam
   const seat0 = client.waitingScene.seat(0, 16, 1);
   assert.equal(seat0.view, 'q3back');
   assert.equal(client.waitingScene.actor(0, seat0.view), '/werewolf/scene/villager-q3back.webp');
+});
+
+
+test('Board mounts roomTools and displays live MemberList and seat voice indicators', async t => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  t.after(async () => { await act(() => root.unmount()); container.remove(); });
+
+  const listeners = new Set<() => void>();
+  let snapshot: { mic: 'off' | 'starting' | 'on'; micOn: string[]; speakers: string[] } = {
+    mic: 'off',
+    micOn: [],
+    speakers: [],
+  };
+  const voice = {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    snapshot: () => snapshot,
+  };
+
+  let sync = receiveGameState(initialGameState, {
+    v: PROTOCOL_VERSION,
+    type: 'game_started',
+    seq: 0,
+    seats: SEATS,
+    view: { game: 'werewolf', payload: { perspective: 'player', view: makePlayerView() } },
+  });
+
+  const renderBoard = async () => {
+    await act(async () => {
+      root.render(createElement(client.Board, {
+        room: BASE_ROOM,
+        sync,
+        disabled: false,
+        pending: false,
+        requestVersion: 0,
+        actionError: null,
+        actionErrorCode: null,
+        fxEnabled: false,
+        roomMenu: null,
+        roomTools: createElement('button', { type: 'button', 'data-test-voice-tool': 'true' }, 'Thoại'),
+        voice,
+        consume: (id: number) => {
+          sync = { ...sync, frames: sync.frames.filter(f => f.id > id) };
+        },
+        sendAction() {},
+        endGame() {},
+        hostSkip() {},
+        leaveRoom() {},
+      }));
+    });
+  };
+
+  await renderBoard();
+  await renderBoard();
+
+  assert.ok(container.querySelector('.ww-topbar-actions [data-test-voice-tool="true"]'));
+  assert.equal(container.querySelectorAll('.ww-members .member-row').length, 5);
+  assert.equal(container.querySelectorAll('.ww-members [data-speaking]').length, 0);
+  assert.equal(container.querySelectorAll('.ww-seat-card.is-speaking').length, 0);
+
+  await act(() => {
+    snapshot = { mic: 'on', micOn: ['m1'], speakers: ['m1'] };
+    for (const listener of listeners) listener();
+  });
+
+  assert.equal(container.querySelectorAll('.ww-members .member-mic[data-on]').length, 2);
+  assert.equal(container.querySelectorAll('.ww-members [data-speaking]').length, 1);
+  assert.equal(container.querySelectorAll('.ww-seat-card.is-speaking').length, 1);
+  assert.equal(container.querySelectorAll('.ww-seat-slot.is-speaking').length, 1);
+  assert.equal(container.querySelectorAll('.ww-seat-mic').length, 2);
+
+  // Thu gọn và mở lại danh sách thành viên.
+  const toggle = container.querySelector<HTMLButtonElement>('.ww-members-toggle')!;
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  await act(() => toggle.click());
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(container.querySelectorAll('.ww-members .member-row').length, 0);
+  assert.ok(container.querySelector('.ww-board.ww-members-collapsed'));
+  await act(() => toggle.click());
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(container.querySelectorAll('.ww-members .member-row').length, 5);
+});
+
+test('Board displays death animation/callout, day-vote waiting status, and hunter turn highlight', async t => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  t.after(async () => { await act(() => root.unmount()); container.remove(); });
+
+  const dayView = makePlayerView({
+    your_role: 'villager',
+    active_night_step: null,
+    can_act: true,
+    table: {
+      ...makePlayerView().table,
+      phase: { kind: 'day_vote', day: 1 },
+      awaited_count: 5,
+    },
+  });
+
+  let sync = receiveGameState(initialGameState, {
+    v: PROTOCOL_VERSION,
+    type: 'game_started',
+    seq: 0,
+    seats: SEATS,
+    view: { game: 'werewolf', payload: { perspective: 'player', view: dayView } },
+  });
+
+  const renderBoard = async () => {
+    await act(async () => {
+      root.render(createElement(client.Board, {
+        room: BASE_ROOM,
+        sync,
+        disabled: false,
+        pending: false,
+        requestVersion: 0,
+        actionError: null,
+        actionErrorCode: null,
+        fxEnabled: true,
+        roomMenu: null,
+        consume: (id: number) => {
+          sync = { ...sync, frames: sync.frames.filter(f => f.id > id) };
+        },
+        sendAction() {},
+        endGame() {},
+        hostSkip() {},
+        leaveRoom() {},
+      }));
+    });
+  };
+
+  await renderBoard();
+  await renderBoard();
+
+  // Tất cả 5 ghế đang sống ở pha day_vote đều hiển thị trạng thái Chờ bỏ phiếu; ghế của bạn có huy hiệu Lượt của bạn.
+  assert.equal(container.querySelectorAll('.ww-mini-waiting').length, 5);
+  assert.equal(container.querySelectorAll('.ww-mini-my-turn').length, 1);
+
+  // Ghế 1 bỏ phiếu; ghế 2 chết -> hiển thị animation chết + callout, mất Chờ bỏ phiếu cho ghế 1 và ghế 2.
+  const hunterView: WerewolfPlayerView = {
+    ...dayView,
+    can_act: false,
+    table: {
+      ...dayView.table,
+      phase: { kind: 'hunter_shot', hunter: 3 },
+      awaited_count: 1,
+      players: dayView.table.players.map(p => {
+        if (p.id === 1) return { ...p, day_vote: { kind: 'abstain' } };
+        if (p.id === 2) return { ...p, alive: false, death_cause: 'village_lynch' };
+        return p;
+      }),
+    },
+  };
+  sync = receiveGameState(sync, {
+    v: PROTOCOL_VERSION,
+    type: 'game_update',
+    seq: 1,
+    update: {
+      game: 'werewolf',
+      events: [
+        { type: 'day_voted', voter: 1, target: null, weight: 1 },
+        { type: 'player_died', player: 2, cause: 'village_lynch', revealed_role: null },
+        { type: 'hunter_triggered', hunter: 3 },
+      ],
+      view: { perspective: 'player', view: hunterView },
+    },
+  });
+
+  await renderBoard();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+
+  const deadSeat = container.querySelector('.ww-seat-card[data-seat-id="2"]')!;
+  assert.ok(deadSeat.classList.contains('is-just-died'));
+  const deadSlot = deadSeat.closest('.ww-seat-slot')!;
+  assert.ok(deadSlot.classList.contains('is-just-died'));
+  assert.ok(deadSlot.querySelector('.ww-seat-fx-callout')?.textContent?.includes('Bị treo cổ'));
+
+  const hunterSeat = container.querySelector('.ww-seat-card[data-seat-id="3"]')!;
+  assert.ok(hunterSeat.classList.contains('is-active-turn'));
+  assert.ok(hunterSeat.textContent?.includes('Đang ngắm bắn'));
 });

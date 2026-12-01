@@ -23,11 +23,17 @@ export type WerewolfLogEntry = {
   tone: 'neutral' | 'night' | 'day' | 'danger' | 'secret' | 'victory';
 };
 
+export type WerewolfEventBatch = {
+  seq: number;
+  events: WerewolfEventKind[];
+};
+
 export type WerewolfClientState = {
   game: WerewolfGameSnapshot | null;
   log: WerewolfLogEntry[];
   nextLogId: number;
   epoch: number;
+  latestEvents: WerewolfEventBatch | null;
 };
 
 export const initialWerewolfState: WerewolfClientState = {
@@ -35,6 +41,7 @@ export const initialWerewolfState: WerewolfClientState = {
   log: [],
   nextLogId: 1,
   epoch: 0,
+  latestEvents: null,
 };
 
 export function selectSpectatorView(view: WerewolfView): WerewolfSpectatorView {
@@ -67,6 +74,16 @@ export function deathCauseLabel(cause: WerewolfDeathCause): string {
     case 'village_lynch': return 'bị làng treo cổ';
     case 'hunter_shot': return 'bị Thợ Săn bắn hạ';
     case 'lover_heartbreak': return 'chết theo Tình Nhân';
+  }
+}
+
+export function deathShortLabel(cause: WerewolfDeathCause): string {
+  switch (cause) {
+    case 'werewolf_attack': return '☠ Bị Ma Sói cắn';
+    case 'witch_poison': return '☠ Trúng độc';
+    case 'village_lynch': return '☠ Bị treo cổ';
+    case 'hunter_shot': return '☠ Bị Thợ Săn bắn';
+    case 'lover_heartbreak': return '☠ Chết theo Tình Nhân';
   }
 }
 
@@ -160,5 +177,6 @@ export function receiveFrame(current: WerewolfClientState, frame: GameFrame): We
   if (log.length > 120) {
     log = log.slice(log.length - 120);
   }
-  return { game, log, nextLogId, epoch: frame.reset ? current.epoch + 1 : current.epoch };
+  const latestEvents = !frame.reset && events.length > 0 ? { seq: game.seq, events } : null;
+  return { game, log, nextLogId, epoch: frame.reset ? current.epoch + 1 : current.epoch, latestEvents };
 }
