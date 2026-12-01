@@ -5,7 +5,7 @@ pub mod werewolf;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -115,6 +115,23 @@ pub enum ClientMessage {
         room_code: String,
         token: String,
     },
+    PrepareDesktopUpdate {
+        v: u32,
+        nonce: u32,
+        room_code: String,
+        token: String,
+        desktop_update_id: String,
+        target_version: String,
+    },
+    FinishDesktopUpdate {
+        v: u32,
+        nonce: u32,
+        room_code: String,
+        token: String,
+        desktop_update_id: String,
+        target_version: String,
+        outcome: DesktopUpdateOutcome,
+    },
     LeaveRoom {
         v: u32,
     },
@@ -201,6 +218,16 @@ pub enum ServerMessage {
         v: u32,
         nonce: u32,
     },
+    DesktopUpdatePrepared {
+        v: u32,
+        nonce: u32,
+        status: DesktopUpdateStatus,
+    },
+    DesktopUpdateFinished {
+        v: u32,
+        nonce: u32,
+        status: DesktopUpdateFinishStatus,
+    },
     VoiceTokenResult {
         v: u32,
         nonce: u32,
@@ -216,6 +243,31 @@ pub enum ServerMessage {
         code: ErrorCode,
         message: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopUpdateStatus {
+    Ready,
+    NoMembership,
+    WrongPhase,
+    Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DesktopUpdateOutcome {
+    Cancelled,
+    Installed { version: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopUpdateFinishStatus {
+    Finished,
+    NoMembership,
+    VersionPending,
+    Conflict,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -341,6 +393,9 @@ mod tests {
             json!({"v":PROTOCOL_VERSION,"type":"create_room","game":"bang","nickname":"Hân"}),
             json!({"v":PROTOCOL_VERSION,"type":"join_room","room_code":"ABCDE","nickname":"Hân"}),
             json!({"v":PROTOCOL_VERSION,"type":"rejoin_room","room_code":"ABCDE","token":"secret"}),
+            json!({"v":PROTOCOL_VERSION,"type":"prepare_desktop_update","room_code":"ABCDE","token":"secret","nonce":21,"desktop_update_id":"update","target_version":"0.2.0"}),
+            json!({"v":PROTOCOL_VERSION,"type":"finish_desktop_update","room_code":"ABCDE","token":"secret","nonce":22,"desktop_update_id":"update","target_version":"0.2.0","outcome":{"type":"installed","version":"0.2.0"}}),
+            json!({"v":PROTOCOL_VERSION,"type":"finish_desktop_update","room_code":"ABCDE","token":"secret","nonce":23,"desktop_update_id":"update","target_version":"0.2.0","outcome":{"type":"cancelled"}}),
             json!({"v":PROTOCOL_VERSION,"type":"leave_room"}),
             json!({"v":PROTOCOL_VERSION,"type":"take_seat"}),
             json!({"v":PROTOCOL_VERSION,"type":"voice_token","nonce":1}),
@@ -368,6 +423,8 @@ mod tests {
             json!({"v":PROTOCOL_VERSION,"type":"joined","room_code":"ABCDE","token":"secret","room":room,"game":null,"voice_enabled":false}),
             json!({"v":PROTOCOL_VERSION,"type":"room_state","room":room}),
             json!({"v":PROTOCOL_VERSION,"type":"left"}),
+            json!({"v":PROTOCOL_VERSION,"type":"desktop_update_prepared","nonce":21,"status":"ready"}),
+            json!({"v":PROTOCOL_VERSION,"type":"desktop_update_finished","nonce":22,"status":"finished"}),
             json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":{"yaw":40,"pitch":-35,"dx":4,"dz":-27}}}),
             json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":null}}),
         ] {

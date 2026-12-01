@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "desktop:build": "node desktop-build.mjs",
+    "tauri": "tauri",
     "typecheck": "tsc --noEmit",
     "build": "vite build && node ../../scripts/check-web-build.mjs",
     "test": "node --test src/shared/lib/*.test.ts src/shared/*.test.ts src/app/*.test.ts src/features/rooms/*.test.ts src/features/lobby/*.test.ts src/games/*.test.ts src/games/*/*.test.ts src/games/*/*/*.test.ts ../../scripts/check-game-boundaries.test.mjs",
@@ -13,6 +15,9 @@
   "dependencies": {
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.2",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-process": "2.4.0",
+    "@tauri-apps/plugin-updater": "2.14.1",
     "livekit-client": "2.22.2",
     "motion": "14.11.1",
     "pixi.js": "8.23.0",
@@ -23,6 +28,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "2.13.0",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

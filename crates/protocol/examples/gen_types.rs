@@ -1,7 +1,8 @@
 use protocol::{
-    ClientMessage, ErrorCode, GameAction, GameDelta, GameKind, GameSeat, GameSettings,
-    GameSnapshot, GameTablePresence, GameView, Member, PROTOCOL_VERSION, Phase, Role, RoomView,
-    ServerMessage, VoiceError, VoiceTokenResult,
+    ClientMessage, DesktopUpdateFinishStatus, DesktopUpdateOutcome, DesktopUpdateStatus, ErrorCode,
+    GameAction, GameDelta, GameKind, GameSeat, GameSettings, GameSnapshot, GameTablePresence,
+    GameView, Member, PROTOCOL_VERSION, Phase, Role, RoomView, ServerMessage, VoiceError,
+    VoiceTokenResult,
 };
 use std::{fs, path::Path};
 use ts_rs::TS;
@@ -95,6 +96,9 @@ fn main() -> std::io::Result<()> {
         Member::decl(&config),
         GameKind::decl(&config),
         RoomView::decl(&config),
+        DesktopUpdateStatus::decl(&config),
+        DesktopUpdateOutcome::decl(&config),
+        DesktopUpdateFinishStatus::decl(&config),
         VoiceError::decl(&config),
         VoiceTokenResult::decl(&config),
         ClientMessage::decl(&config),

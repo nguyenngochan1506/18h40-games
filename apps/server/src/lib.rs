@@ -15,7 +15,10 @@ use axum::{
 };
 pub use config::Config;
 use futures_util::SinkExt;
-use protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, VoiceError};
+use protocol::{
+    ClientMessage, DesktopUpdateFinishStatus, DesktopUpdateStatus, ErrorCode, PROTOCOL_VERSION,
+    ServerMessage, VoiceError,
+};
 use serde::Deserialize;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -27,6 +30,12 @@ pub use voice::VoiceConfig;
 
 pub(crate) const QUEUE_CAPACITY: usize = 64;
 const _: () = assert!(QUEUE_CAPACITY >= 2);
+const DESKTOP_UPDATE_RECONNECT: u16 = 1012;
+
+fn next_connection_id() -> u64 {
+    static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
+    NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed)
+}
 
 #[derive(Clone)]
 struct AppState {
@@ -54,6 +63,9 @@ fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> bool {
     let Ok(origin) = origin.to_str() else {
         return false;
     };
+    if origin.eq_ignore_ascii_case("null") {
+        return false;
+    }
     if allowed.iter().any(|entry| entry == origin) {
         return true;
     }
@@ -78,10 +90,12 @@ async fn upgrade(
     if !origin_allowed(&headers, &state.config.allowed_origins) {
         return Err(StatusCode::FORBIDDEN);
     }
+    // Reserve the ID before the client can send frames on the upgraded connection.
+    let id = next_connection_id();
     Ok(ws
         .max_message_size(state.config.max_message_bytes)
         .max_frame_size(state.config.max_message_bytes)
-        .on_upgrade(move |socket| handle_socket(socket, state)))
+        .on_upgrade(move |socket| handle_socket(socket, state, id)))
 }
 
 #[derive(Clone)]
@@ -101,6 +115,10 @@ impl Peer {
 
     fn close(&self) {
         let _ = self.shutdown.send(Some(1013));
+    }
+
+    fn reconnect_for_desktop_update(&self) {
+        let _ = self.shutdown.send(Some(DESKTOP_UPDATE_RECONNECT));
     }
 
     fn replace(&self) {
@@ -143,23 +161,48 @@ fn error_v(code: ErrorCode, v: u32) -> ServerMessage {
     }
 }
 
-/// The error frame echoes the client's own `v` for `unsupported_version`: an older client rejects
-/// any frame whose `v` differs from its constant, so only an echo lets it read the code and stop.
 fn parse_message(text: &str) -> Result<ClientMessage, (ErrorCode, u32)> {
     let version = serde_json::from_str::<Version>(text)
         .map_err(|_| (ErrorCode::InvalidMessage, PROTOCOL_VERSION))?;
+    let message = serde_json::from_str(text);
     if version.v != PROTOCOL_VERSION {
-        return Err((ErrorCode::UnsupportedVersion, version.v));
+        // Keep this handshake readable by desktop clients that need a protocol update.
+        return match message {
+            Ok(
+                request @ (ClientMessage::PrepareDesktopUpdate { .. }
+                | ClientMessage::FinishDesktopUpdate { .. }),
+            ) => Ok(request),
+            _ => Err((ErrorCode::UnsupportedVersion, version.v)),
+        };
     }
-    serde_json::from_str(text).map_err(|_| (ErrorCode::InvalidMessage, PROTOCOL_VERSION))
+    message.map_err(|_| (ErrorCode::InvalidMessage, PROTOCOL_VERSION))
 }
 
-async fn handle_socket(mut socket: WebSocket, state: AppState) {
-    static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
+fn missing_desktop_membership(message: &ClientMessage) -> Option<ServerMessage> {
+    match *message {
+        ClientMessage::PrepareDesktopUpdate { v, nonce, .. } => {
+            Some(ServerMessage::DesktopUpdatePrepared {
+                v,
+                nonce,
+                status: DesktopUpdateStatus::NoMembership,
+            })
+        }
+        ClientMessage::FinishDesktopUpdate { v, nonce, .. } => {
+            Some(ServerMessage::DesktopUpdateFinished {
+                v,
+                nonce,
+                status: DesktopUpdateFinishStatus::NoMembership,
+            })
+        }
+        _ => None,
+    }
+}
+
+async fn handle_socket(mut socket: WebSocket, state: AppState, id: u64) {
     let (outgoing, mut receiver) = mpsc::channel(QUEUE_CAPACITY);
     let (shutdown, mut closed) = watch::channel(None);
     let peer = Peer {
-        id: NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed),
+        id,
         outgoing,
         shutdown,
     };
@@ -210,6 +253,19 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                     peer.send(ServerMessage::Pong { v: PROTOCOL_VERSION, nonce });
                     continue;
                 }
+                let desktop_room = match &message {
+                    ClientMessage::PrepareDesktopUpdate { room_code, .. } => Some(room.clone().or_else(|| state.registry.find(room_code))),
+                    ClientMessage::FinishDesktopUpdate { room_code, .. } => Some(state.registry.find(room_code)),
+                    _ => None,
+                };
+                if let Some(target) = desktop_room {
+                    if let Some(sender) = target {
+                        rooms::request(&sender, &peer, message).await;
+                    } else if let Some(reply) = missing_desktop_membership(&message) {
+                        peer.send(reply);
+                    }
+                    continue;
+                }
                 let voice = match &message {
                     ClientMessage::VoiceToken { nonce, .. } => Some(rooms::VoiceRequest::Token(*nonce)),
                     ClientMessage::VoiceLeave { nonce, .. } => Some(rooms::VoiceRequest::Leave(*nonce)),
@@ -253,10 +309,10 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
             let _ = socket
                 .send(Message::Close(Some(axum::extract::ws::CloseFrame {
                     code,
-                    reason: if code == 4001 {
-                        "Session replaced"
-                    } else {
-                        "Client too slow"
+                    reason: match code {
+                        4001 => "Session replaced",
+                        DESKTOP_UPDATE_RECONNECT => "Reconnect before preparing a desktop update",
+                        _ => "Client too slow",
                     }
                     .into(),
                 })))

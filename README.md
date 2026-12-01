@@ -1,6 +1,6 @@
 # 18h40 games
 
-Nền tảng phòng chơi board game cho nhóm bạn: server Rust/Axum, web React/TypeScript/Tailwind, WebSocket JSON có version (hiện là v8). Nền tảng lo phòng, ghế, kết nối và phiên; mỗi game là một module độc lập cắm vào. Type TypeScript sinh từ Rust.
+Nền tảng phòng chơi board game cho nhóm bạn: server Rust/Axum, web React/TypeScript/Tailwind, WebSocket JSON có version (hiện là v15). Nền tảng lo phòng, ghế, kết nối và phiên; mỗi game là một module độc lập cắm vào. Type TypeScript sinh từ Rust.
 
 | Game | Trạng thái | Tài liệu |
 | --- | --- | --- |
@@ -45,6 +45,8 @@ pnpm dev:web
 Mở URL Vite in ra (mặc định `http://localhost:5173`). Nhập tên và bấm **Tạo phòng**, rồi mở một trình duyệt hoặc cửa sổ ẩn danh khác, nhập tên khác cùng mã phòng và bấm **Vào phòng**. Dùng cửa sổ riêng để mỗi người có localStorage riêng. Tải lại trang sẽ vào lại bằng token; ngắt mạng rồi nối lại để thử backoff. Nếu cùng phiên được mở ở nơi khác, kết nối cũ dừng tự nối lại để hai tab không giành phiên qua lại.
 
 Số ghế do từng game quy định (BANG!: 4–7). Người vào khi đủ ghế hoặc đang chơi là khán giả. Chủ phòng bắt đầu khi đủ người, kết thúc để mọi người trở về khán giả và tự bấm **Tham gia ván** cho ván kế tiếp. Bàn hiển thị view của người chơi/khán giả từ server; khi ván kết thúc, chủ phòng bấm Kết thúc ván để về phòng chờ.
+
+Hướng dẫn đóng gói, kiểm thử và phát hành ứng dụng [desktop](deploy/DESKTOP.md).
 
 ## Cấu hình server
 

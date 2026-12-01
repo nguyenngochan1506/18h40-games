@@ -27,6 +27,24 @@ fn voice_config() -> Option<VoiceConfig> {
         .ok()
 }
 
+fn staging_desktop_origin(origin: &str) -> Result<Option<&str>, &'static str> {
+    if origin.is_empty() {
+        return Ok(None);
+    }
+    // WebKit may serialize Tauri's local scheme as a concrete origin.
+    if origin == "tauri://localhost"
+        || !origin.contains([',', '*'])
+            && reqwest::Url::parse(origin).is_ok_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.origin().ascii_serialization() == origin
+            })
+    {
+        Ok(Some(origin))
+    } else {
+        Err("STAGING_DESKTOP_ORIGIN must be one concrete WebView origin")
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -35,6 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
     let defaults = Config::default();
+    let desktop_origin = setting("STAGING_DESKTOP_ORIGIN", String::new())?;
     let config = Config {
         game_seed: None,
         offline_timeout: Duration::from_secs(setting(
@@ -53,6 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .split(',')
             .map(str::trim)
             .filter(|origin| !origin.is_empty())
+            .chain(staging_desktop_origin(&desktop_origin)?)
             .map(str::to_owned)
             .collect(),
         voice: voice_config(),
@@ -63,4 +83,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(address = %listener.local_addr()?, "Server listening");
     axum::serve(listener, server::app(config)).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::staging_desktop_origin;
+
+    #[test]
+    fn staging_accepts_one_concrete_desktop_origin() {
+        assert_eq!(staging_desktop_origin(""), Ok(None));
+        for origin in ["https://tauri.localhost", "tauri://localhost"] {
+            assert_eq!(staging_desktop_origin(origin), Ok(Some(origin)));
+        }
+        for origin in [
+            "null",
+            "*",
+            "https://*.example.test",
+            "https://a.example,https://b.example",
+            "https://a.example,null",
+            "https://a.example/path",
+            "https://user@a.example",
+        ] {
+            assert!(staging_desktop_origin(origin).is_err(), "{origin}");
+        }
+    }
 }

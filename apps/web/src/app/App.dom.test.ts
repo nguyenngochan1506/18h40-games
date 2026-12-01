@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { createServer } from 'vite';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { act, createElement } from 'react';
 import type { RouteObject } from 'react-router';
 import type { ClientMessage, ServerMessage } from '../generated/protocol.ts';
@@ -24,7 +25,8 @@ class TestSocket {
   onerror: (() => void) | null = null;
   onclose: ((event: CloseEvent) => void) | null = null;
   sent: ClientMessage[] = [];
-  constructor() { TestSocket.instances.push(this); }
+  readonly url: URL;
+  constructor(url: URL) { this.url = url; TestSocket.instances.push(this); }
   send(data: string) { this.sent.push(JSON.parse(data)); }
   open() { this.readyState = 1; this.onopen?.(); }
   close() { this.readyState = 3; this.onclose?.({ code: 1000 } as CloseEvent); }
@@ -49,6 +51,7 @@ const { createMemoryRouter } = await import('react-router');
 const { RouterProvider } = await import('react-router/dom');
 const vite = await createServer({
   root: fileURLToPath(new URL('../../', import.meta.url)), configFile: false, optimizeDeps: { noDiscovery: true },
+  define: { 'import.meta.env.VITE_DESKTOP_ORIGIN': JSON.stringify('https://play.example.test') },
   server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   plugins: [{
     name: 'test-voice-media',
@@ -72,8 +75,17 @@ after(async () => {
 
 const saved = { roomCode: 'ABCDE', token: 'ab'.repeat(16) };
 const joined = (code = 'ABCDE'): ServerMessage => ({ v: PROTOCOL_VERSION, type: 'joined', voice_enabled: false, room_code: code, token: 'cd'.repeat(16), room: { ...demoRoom, code, phase: 'waiting' }, game: null });
-async function mount(t: TestContext, path: string | string[] = '/', session?: Session) {
+const desktopRelease = { rid: 1, version: '0.2.0', currentVersion: '0.1.0', rawJson: {} };
+const desktopHandoffKey = (id: string) => `18h40.desktop-update.${id}`;
+function mockDesktop(t: TestContext, invoke: (command: string) => unknown) {
+  Object.defineProperty(globalThis, 'isTauri', { configurable: true, value: true });
+  mockIPC(command => command === 'plugin:resources|close' ? undefined : invoke(command));
+  t.after(() => { clearMocks(); Reflect.deleteProperty(globalThis, 'isTauri'); });
+}
+
+async function mount(t: TestContext, path: string | string[] = '/', session?: Session, beforeRender?: () => void) {
   TestSocket.instances = []; window.localStorage.clear(); if (session) saveSession(session);
+  beforeRender?.();
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   t.mock.method(performance, 'now', () => Date.now());
   t.mock.method(dom.HTMLImageElement.prototype, 'decode', async () => {});
@@ -417,6 +429,456 @@ for (const code of ['invalid_token', 'nickname_taken', 'wrong_phase', 'unsupport
   if (code === 'invalid_token') assert.equal(window.localStorage.getItem('18h40.session'), null);
 });
 
+for (const entry of ['create_room', 'join_room', 'rejoin_room'] as const) test(`desktop checks for updates after an incompatible ${entry}`, async t => {
+  let checks = 0;
+  let finishInitialCheck!: (update: null) => void;
+  const initialCheck = new Promise<null>(resolve => { finishInitialCheck = resolve; });
+  mockDesktop(t, command => {
+    assert.equal(command, 'plugin:updater|check');
+    if (++checks > 1) return desktopRelease;
+    return entry === 'rejoin_room' ? initialCheck : null;
+  });
+  const fx = await mount(t, entry === 'create_room' ? '/' : '/r/ABCDE', entry === 'rejoin_room' ? saved : undefined);
+  assert.equal(checks, 1);
+  assert.equal(fx.connection.url.href, 'wss://play.example.test/ws');
+  assert.equal(fx.container.querySelector('.desktop-update'), null);
+  if (entry === 'create_room') {
+    await fx.fill('#nickname', 'Mai');
+    await fx.click('[data-game-id="bang"]');
+    await fx.click('.create-poster button[type="submit"]');
+  } else if (entry === 'join_room') {
+    await fx.fill('#join-nickname', 'Mai');
+    await fx.click('.join-poster button[type="submit"]');
+  }
+  assert.equal(fx.connection.commands().at(-1)?.type, entry);
+  const rejected = { v: PROTOCOL_VERSION, type: 'error', code: 'unsupported_version', message: 'Rejected' } as const;
+  await fx.receive(rejected, false);
+  await fx.receive(rejected, false);
+  await act(async () => finishInitialCheck(null));
+  await fx.tick(16_000);
+  assert.equal(checks, 2);
+  assert.equal(TestSocket.instances.length, 1);
+  assert.equal(fx.router.state.location.pathname, '/');
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /0\.2\.0/);
+  assert.equal(fx.container.querySelector<HTMLButtonElement>('.desktop-update button')!.disabled, false);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('18h40.session')!), entry === 'rejoin_room' ? saved : null);
+});
+
+test('desktop can retry a failed check and hides the notice when the feed returns no newer version', async t => {
+  let checks = 0;
+  mockDesktop(t, command => {
+    assert.equal(command, 'plugin:updater|check');
+    if (++checks === 1) throw new Error('Offline');
+    return null;
+  });
+  const fx = await mount(t);
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /Kiểm tra lại/);
+  await fx.click('.desktop-update button');
+  assert.equal(checks, 2);
+  assert.equal(fx.container.querySelector('.desktop-update'), null);
+});
+
+test('an incompatible rejoin replaces a cached desktop update with the newest release', async t => {
+  let checks = 0;
+  mockDesktop(t, command => {
+    assert.equal(command, 'plugin:updater|check');
+    return ++checks === 1 ? desktopRelease : { ...desktopRelease, rid: 2, version: '0.3.0' };
+  });
+  const fx = await mount(t, '/r/ABCDE', saved);
+  assert.equal(checks, 1);
+  assert.equal(fx.connection.commands().at(-1)?.type, 'rejoin_room');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'error', code: 'unsupported_version', message: 'Rejected' }, false);
+  assert.equal(checks, 2);
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /0\.3\.0/);
+});
+
+test('a protocol rejection during a desktop download refreshes the feed before installing', async t => {
+  let finishDownload!: (rid: number) => void;
+  const download = new Promise<number>(resolve => { finishDownload = resolve; });
+  let checks = 0, installs = 0;
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|download') return download;
+    if (command === 'plugin:updater|install') { installs++; return; }
+    assert.equal(command, 'plugin:updater|check');
+    return ++checks === 1 ? desktopRelease : { ...desktopRelease, rid: 2, version: '0.3.0' };
+  });
+  const fx = await mount(t);
+  await fx.click('.desktop-update button');
+  await fx.fill('#nickname', 'Mai');
+  await fx.click('[data-game-id="bang"]');
+  await fx.click('.create-poster button[type="submit"]');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'error', code: 'unsupported_version', message: 'Rejected' }, false);
+  await act(async () => finishDownload(3)); await fx.tick();
+  assert.equal(checks, 2);
+  assert.equal(installs, 0);
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /0\.3\.0/);
+});
+
+test('desktop retries a failed download and defers installation if a game starts during download', async t => {
+  let finishDownload!: (rid: number) => void;
+  const bytes = new Promise<number>(resolve => { finishDownload = resolve; });
+  let checks = 0, downloads = 0, installs = 0, restarts = 0;
+  mockDesktop(t, command => {
+    switch (command) {
+      case 'plugin:updater|check': return ++checks === 1 ? desktopRelease : { ...desktopRelease, rid: 2, version: '0.3.0' };
+      case 'plugin:updater|download':
+        if (++downloads === 1) throw new Error('Release removed');
+        return bytes;
+      case 'plugin:updater|install': installs++; return;
+      case 'plugin:process|restart': restarts++; return;
+      default: assert.fail(command);
+    }
+  });
+  const fx = await mount(t, '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  await fx.receive(session);
+  await fx.click('.desktop-update button');
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /Kiểm tra lại/);
+  await fx.click('.desktop-update button');
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /0\.3\.0/);
+  assert.equal(downloads, 1);
+  await fx.click('.desktop-update button');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'game_started', seq: 0, seats: demoGame.seats, view: { game: 'bang', payload: demoGame.view } }, false);
+  await act(async () => finishDownload(3)); await fx.tick();
+  assert.equal(installs, 0, 'The game snapshot arrives before the room phase changes');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: { ...session.room, phase: 'playing' } }, false);
+  assert.equal(fx.container.querySelector('.desktop-update'), null);
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: session.room }, false);
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /Đã tải bản/);
+  await fx.click('.desktop-update button');
+  const prepare = fx.connection.commands().at(-1);
+  assert.equal(prepare?.type, 'prepare_desktop_update');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_prepared', nonce: prepare.nonce, status: 'ready' }, false);
+  assert.deepEqual([checks, downloads, installs, restarts], [2, 2, 1, 1]);
+});
+
+test('desktop waits for its own ACK, locks local start, and permits a remote host to start during native installation', async t => {
+  let finishInstall!: () => void;
+  const native = new Promise<void>(resolve => { finishInstall = resolve; });
+  let installs = 0, restarts = 0;
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return desktopRelease;
+    if (command === 'plugin:updater|download') return 2;
+    if (command === 'plugin:updater|install') { installs++; return native; }
+    if (command === 'plugin:process|restart') { restarts++; return; }
+    assert.fail(command);
+  });
+  const fx = await mount(t, '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  await fx.receive(session);
+  const start = '.waiting-primary button[aria-describedby="waiting-help"]';
+  assert.equal(fx.container.querySelector<HTMLButtonElement>(start)!.disabled, false);
+  await fx.click('.desktop-update button');
+  const prepare = fx.connection.commands().at(-1);
+  assert.equal(prepare?.type, 'prepare_desktop_update');
+  assert.equal(prepare.token, session.token);
+  const ack = { v: PROTOCOL_VERSION, type: 'desktop_update_prepared', nonce: prepare.nonce, status: 'ready' } as const;
+  await fx.receive({ ...ack, nonce: prepare.nonce + 1 }, false);
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'pong', nonce: prepare.nonce }, false);
+  assert.equal(installs, 0);
+  await fx.receive(ack, false);
+  assert.equal(installs, 1);
+  await fx.click(start);
+  assert.ok(!fx.connection.commands().some(message => message.type === 'start_game'));
+
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: { ...session.room, host: '2', phase: 'playing' } }, false);
+  await act(() => fx.connection.close()); await fx.tick(1_500);
+  const replacement = TestSocket.instances[1]!;
+  await act(() => replacement.open());
+  assert.deepEqual(replacement.commands(), []);
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /Đang cài/);
+  assert.equal(restarts, 0);
+  await act(async () => finishInstall()); await fx.tick();
+  assert.equal(restarts, 1);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('18h40.session')!), {
+    roomCode: session.room_code, token: session.token,
+  });
+  assert.deepEqual(JSON.parse(window.localStorage.getItem(desktopHandoffKey(prepare.desktop_update_id))!), {
+    roomCode: session.room_code, token: session.token, id: prepare.desktop_update_id, target: desktopRelease.version,
+  });
+});
+
+for (const outcome of ['wrong_phase', 'timeout', 'disconnect', 'invite-timeout'] as const) test(`desktop defers native installation after ${outcome} before ACK`, async t => {
+  let installs = 0;
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return desktopRelease;
+    if (command === 'plugin:updater|download') return 2;
+    if (command === 'plugin:updater|install') { installs++; return; }
+    assert.fail(command);
+  });
+  const invite = outcome === 'invite-timeout';
+  const fx = await mount(t, invite ? '/r/FGHJK' : '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  if (!invite) await fx.receive(session);
+  await fx.click('.desktop-update button');
+  const prepare = fx.connection.commands().at(-1);
+  assert.equal(prepare?.type, 'prepare_desktop_update');
+  const late = { v: PROTOCOL_VERSION, type: 'desktop_update_prepared', nonce: prepare.nonce, status: 'ready' } as const;
+  const oldHandler = fx.connection.onmessage!;
+  if (outcome === 'wrong_phase') {
+    await fx.receive({ ...late, status: 'wrong_phase' }, false);
+    await fx.receive(late, false);
+    assert.equal(TestSocket.instances.length, 1);
+  } else {
+    await fx.receive({ v: PROTOCOL_VERSION, type: 'pong', nonce: prepare.nonce }, false);
+    if (outcome === 'timeout' || invite) await fx.tick(15_000);
+    else await act(async () => fx.connection.close());
+    await fx.tick(1_500);
+    const replacement = TestSocket.instances[1]!;
+    await act(() => replacement.open());
+    const [finish, ...remaining] = replacement.commands();
+    assert.equal(finish.type, 'finish_desktop_update');
+    assert.equal(finish.room_code, 'ABCDE');
+    assert.equal(finish.token, prepare.token);
+    assert.equal(finish.desktop_update_id, prepare.desktop_update_id);
+    assert.deepEqual(finish.outcome, { type: 'cancelled' });
+    assert.ok(window.localStorage.getItem(desktopHandoffKey(prepare.desktop_update_id)));
+    assert.deepEqual(remaining, invite ? [] : [{
+      v: PROTOCOL_VERSION, type: 'rejoin_room', room_code: session.room_code, token: session.token,
+    }]);
+    await act(() => {
+      oldHandler({ data: JSON.stringify(late) } as MessageEvent<string>);
+      replacement.receive(late);
+      replacement.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_finished', nonce: finish.nonce, status: 'finished' });
+      if (!invite) { replacement.receive(session); replacement.ack(); }
+    });
+    assert.equal(window.localStorage.getItem(desktopHandoffKey(prepare.desktop_update_id)), null);
+  }
+  await fx.tick();
+  assert.equal(installs, 0);
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /Đã tải bản/);
+});
+
+for (const failure of ['install', 'restart'] as const) test(`desktop recovers the waiting membership when native ${failure} fails`, async t => {
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return desktopRelease;
+    if (command === 'plugin:updater|download') return 2;
+    if (command === `plugin:updater|${failure}` || command === `plugin:process|${failure}`) throw new Error('Native failure');
+    if (command === 'plugin:updater|install') return;
+    assert.fail(command);
+  });
+  const invite = failure === 'install';
+  const fx = await mount(t, invite ? '/r/FGHJK' : '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  if (!invite) await fx.receive(session);
+  await fx.click('.desktop-update button');
+  const prepare = fx.connection.commands().at(-1);
+  assert.equal(prepare?.type, 'prepare_desktop_update');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_prepared', nonce: prepare.nonce, status: 'ready' }, false);
+  const finish = fx.connection.commands().at(-1);
+  assert.equal(finish?.type, 'finish_desktop_update');
+  assert.equal(finish.room_code, session.room_code);
+  assert.equal(finish.token, prepare.token);
+  assert.equal(finish.desktop_update_id, prepare.desktop_update_id);
+  assert.deepEqual(finish.outcome, { type: 'cancelled' });
+  const key = desktopHandoffKey(prepare.desktop_update_id);
+  assert.equal(JSON.parse(window.localStorage.getItem(key)!).cancelled, true);
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_finished', nonce: finish.nonce, status: 'finished' }, false);
+  assert.equal(window.localStorage.getItem(key), null);
+  assert.equal(TestSocket.instances.length, 1);
+  assert.equal(fx.router.state.location.pathname, invite ? '/r/FGHJK' : '/r/ABCDE');
+  assert.match(fx.container.querySelector('.desktop-update')!.textContent!, /Thử cài lại|Khởi động lại/);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('18h40.session')!), { roomCode: session.room_code, token: prepare.token });
+});
+
+test('desktop cancels a failed handoff after ordinary rejoin was rejected by a newer server', async t => {
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return desktopRelease;
+    if (command === 'plugin:updater|download') return 2;
+    if (command === 'plugin:updater|install') throw new Error('Native failure');
+    assert.fail(command);
+  });
+  const fx = await mount(t, '/r/ABCDE', saved);
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'error', code: 'unsupported_version', message: 'Rejected' }, false);
+  await fx.click('.desktop-update button');
+  const prepare = fx.connection.commands().at(-1);
+  assert.equal(prepare?.type, 'prepare_desktop_update');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_prepared', nonce: prepare.nonce, status: 'ready' }, false);
+  const finish = fx.connection.commands().at(-1);
+  assert.equal(finish?.type, 'finish_desktop_update');
+  assert.deepEqual(finish.outcome, { type: 'cancelled' });
+  assert.equal(finish.token, saved.token);
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_finished', nonce: finish.nonce, status: 'finished' }, false);
+  assert.deepEqual(fx.connection.commands().map(command => command.type), ['rejoin_room', 'prepare_desktop_update', 'finish_desktop_update']);
+  assert.equal(window.localStorage.getItem(desktopHandoffKey(prepare.desktop_update_id)), null);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('18h40.session')!), saved);
+});
+
+for (const outcome of ['install', 'restart', 'other-invite', 'session-taken-over'] as const) test(`desktop recovery on a replacement socket after ${outcome}`, async t => {
+  let failNative!: (error: Error) => void;
+  const native = new Promise<void>((_, reject) => { failNative = reject; });
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return desktopRelease;
+    if (command === 'plugin:updater|download') return 2;
+    if (command === 'plugin:updater|install') return outcome === 'restart' ? undefined : native;
+    if (command === 'plugin:process|restart') return native;
+    assert.fail(command);
+  });
+  const invite = outcome === 'other-invite';
+  const takenOver = outcome === 'session-taken-over';
+  const path = invite ? '/r/FGHJK' : '/r/ABCDE';
+  const fx = await mount(t, path, saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  if (!invite) await fx.receive(session);
+  await fx.click('.desktop-update button');
+  const prepare = fx.connection.commands().at(-1);
+  assert.equal(prepare?.type, 'prepare_desktop_update');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_prepared', nonce: prepare.nonce, status: 'ready' }, false);
+
+  await act(async () => {
+    if (takenOver) {
+      fx.connection.readyState = 3;
+      fx.connection.onclose?.({ code: 4001 } as CloseEvent);
+    } else fx.connection.close();
+  });
+  await fx.tick(1_500);
+  const replacement = TestSocket.instances[1]!;
+  await act(async () => replacement.open()); await fx.tick();
+  assert.deepEqual(replacement.commands(), []);
+  await act(async () => failNative(new Error('Native failure'))); await fx.tick();
+  const [finish, ...entry] = replacement.commands();
+  assert.equal(finish.type, 'finish_desktop_update');
+  assert.equal(finish.room_code, 'ABCDE');
+  assert.equal(finish.token, prepare.token);
+  assert.equal(finish.desktop_update_id, prepare.desktop_update_id);
+  assert.deepEqual(finish.outcome, { type: 'cancelled' });
+  await act(async () => replacement.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_finished', nonce: finish.nonce, status: 'finished' }));
+  await fx.tick();
+  if (invite || takenOver) {
+    assert.deepEqual(entry, []);
+    assert.equal(fx.router.state.location.pathname, path);
+    return;
+  }
+  assert.deepEqual(entry, [{ v: PROTOCOL_VERSION, type: 'rejoin_room', room_code: 'ABCDE', token: session.token }]);
+  const start = '.waiting-primary button[aria-describedby="waiting-help"]';
+  assert.equal(fx.container.querySelector<HTMLButtonElement>(start)!.disabled, true);
+  await act(async () => { replacement.receive(session); replacement.ack(); }); await fx.tick();
+  await fx.click(start);
+  assert.equal(replacement.commands().at(-1)?.type, 'start_game');
+});
+
+test('the old desktop can retry after the server retires a marker saved before prepare', async t => {
+  const orphan = { ...saved, id: '12'.repeat(16), target: desktopRelease.version };
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return desktopRelease;
+    if (command === 'plugin:updater|download') return 2;
+    if (command === 'plugin:app|version') return desktopRelease.currentVersion;
+    assert.fail(command);
+  });
+  const fx = await mount(t, '/r/FGHJK', saved, () => {
+    window.localStorage.setItem(desktopHandoffKey(orphan.id), JSON.stringify(orphan));
+  });
+  const finish = fx.connection.commands().at(-1);
+  assert.equal(finish?.type, 'finish_desktop_update');
+  assert.deepEqual(finish.outcome, { type: 'installed', version: desktopRelease.currentVersion });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_finished', nonce: finish.nonce, status: 'finished' }, false);
+  assert.equal(window.localStorage.getItem(desktopHandoffKey(orphan.id)), null);
+  await fx.click('.desktop-update button');
+  const retry = fx.connection.commands().at(-1);
+  assert.equal(retry?.type, 'prepare_desktop_update');
+  assert.notEqual(retry.desktop_update_id, orphan.id);
+});
+
+for (const readTokenEarly of [false, true]) test(`a second desktop ${readTokenEarly ? 'with a stale token snapshot' : 'running the old binary'} preserves the active marker`, async t => {
+  let installs = 0;
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return desktopRelease;
+    if (command === 'plugin:updater|download') return 2;
+    if (command === 'plugin:app|version') return desktopRelease.currentVersion;
+    if (command === 'plugin:updater|install') { installs++; return new Promise(() => {}); }
+    assert.fail(command);
+  });
+  const fx = await mount(t, '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  await fx.receive(session);
+  const secondContainer = document.createElement('div');
+  document.body.append(secondContainer);
+  const secondRoot = createRoot(secondContainer);
+  const secondRouter = createMemoryRouter(appRoutes, { initialEntries: ['/r/ABCDE'] });
+  const renderSecond = () => act(async () => secondRoot.render(createElement(RouterProvider, { router: secondRouter })));
+  t.after(async () => { await act(async () => secondRoot.unmount()); secondRouter.dispose(); secondContainer.remove(); });
+  if (readTokenEarly) await renderSecond();
+  await fx.click('.desktop-update button');
+  const prepare = fx.connection.commands().at(-1);
+  assert.equal(prepare?.type, 'prepare_desktop_update');
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_prepared', nonce: prepare.nonce, status: 'ready' }, false);
+  if (!readTokenEarly) await renderSecond();
+  const second = TestSocket.instances[1]!;
+  await act(async () => second.open()); await fx.tick();
+  assert.deepEqual(second.commands().find(command => command.type === 'rejoin_room'), {
+    v: PROTOCOL_VERSION, type: 'rejoin_room', room_code: session.room_code, token: session.token,
+  });
+  const finish = second.commands().find(command => command.type === 'finish_desktop_update');
+  if (readTokenEarly) assert.equal(finish, undefined);
+  else {
+    assert.ok(finish);
+    assert.equal(finish.desktop_update_id, prepare.desktop_update_id);
+    assert.deepEqual(finish.outcome, { type: 'installed', version: desktopRelease.currentVersion });
+    await act(async () => second.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_finished', nonce: finish.nonce, status: 'version_pending' }));
+  }
+  await act(async () => { second.receive(session); second.ack(); }); await fx.tick();
+  assert.ok(window.localStorage.getItem(desktopHandoffKey(prepare.desktop_update_id)));
+  assert.equal(installs, 1);
+});
+
+test('an upgraded runtime deletes only the markers acknowledged as finished or expired', async t => {
+  const complete = { ...saved, id: 'ab'.repeat(16), target: '0.2.0' };
+  const pending = { roomCode: 'FGHJK', token: 'cd'.repeat(16), id: 'cd'.repeat(16), target: '0.3.0' };
+  const cancelled = { roomCode: 'PQRST', token: 'ef'.repeat(16), id: 'ef'.repeat(16), target: '0.2.0', cancelled: true };
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return null;
+    if (command === 'plugin:app|version') return '0.2.0';
+    assert.fail(command);
+  });
+  const fx = await mount(t, '/', undefined, () => {
+    for (const record of [complete, pending, cancelled]) window.localStorage.setItem(desktopHandoffKey(record.id), JSON.stringify(record));
+  });
+  const finishes = fx.connection.commands().filter(command => command.type === 'finish_desktop_update');
+  assert.equal(finishes.length, 3);
+  for (const [record, status] of [[complete, 'finished'], [pending, 'version_pending'], [cancelled, 'no_membership']] as const) {
+    const finish = finishes.find(command => command.desktop_update_id === record.id)!;
+    assert.ok(finish);
+    assert.deepEqual(finish.outcome, 'cancelled' in record ? { type: 'cancelled' } : { type: 'installed', version: '0.2.0' });
+    assert.ok(window.localStorage.getItem(desktopHandoffKey(record.id)));
+    await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_finished', nonce: finish.nonce, status }, false);
+  }
+  assert.ok(window.localStorage.getItem(desktopHandoffKey(pending.id)));
+  assert.equal(window.localStorage.getItem(desktopHandoffKey(complete.id)), null);
+  assert.equal(window.localStorage.getItem(desktopHandoffKey(cancelled.id)), null);
+});
+
+for (const hasSession of [false, true]) test(`lobby update ${hasSession ? 'checks its saved membership' : 'installs directly without a saved membership'}`, async t => {
+  let installs = 0;
+  mockDesktop(t, command => {
+    if (command === 'plugin:updater|check') return desktopRelease;
+    if (command === 'plugin:updater|download') return 2;
+    if (command === 'plugin:updater|install') { installs++; return; }
+    if (command === 'plugin:process|restart') return;
+    assert.fail(command);
+  });
+  const fx = await mount(t, '/', hasSession ? saved : undefined);
+  if (hasSession) {
+    assert.equal(fx.container.querySelector('.desktop-update'), null);
+    await fx.receive({ v: PROTOCOL_VERSION, type: 'error', code: 'unsupported_version', message: 'Rejected' }, false);
+  }
+  await fx.click('.desktop-update button');
+  if (hasSession) {
+    assert.equal(installs, 0);
+    const prepare = fx.connection.commands().at(-1);
+    assert.equal(prepare?.type, 'prepare_desktop_update');
+    assert.equal(prepare.token, saved.token);
+    await fx.receive({ v: PROTOCOL_VERSION, type: 'desktop_update_prepared', nonce: prepare.nonce, status: 'no_membership' }, false);
+    assert.equal(JSON.parse(window.localStorage.getItem('18h40.session')!).token, saved.token);
+  } else assert.deepEqual(fx.connection.commands(), []);
+  assert.equal(installs, 1);
+});
+
 test('an expired old membership does not prevent an explicit switch to the invited room', async t => {
   const fx = await mount(t, '/r/FGHJK', saved); await fx.fill('#join-nickname', 'Mai'); await fx.click('.join-poster button[type="submit"]');
   await fx.receive({ v: PROTOCOL_VERSION, type: 'error', code: 'invalid_token', message: 'Expired' }, false);
@@ -450,11 +912,23 @@ test('copying an invite uses only the origin and code, announces success and fal
   const write = t.mock.fn(async (_text: string) => {});
   t.mock.getter(navigator, 'clipboard', () => ({ writeText: write }) as unknown as Clipboard);
   const fx = await mount(t, '/r/ABCDE', saved); await fx.receive(joined());
+  assert.equal(fx.connection.url.href, 'ws://localhost/ws');
+  assert.equal(fx.container.querySelector('.desktop-update'), null);
   await fx.click('.copy-invite'); assert.equal(write.mock.calls[0].arguments[0], 'http://localhost/r/ABCDE');
   assert.equal(fx.container.querySelector('.copy-status')!.textContent, 'Đã sao chép link'); assert.equal(fx.container.querySelector('.copy-status')!.getAttribute('aria-live'), 'polite');
   t.mock.getter(navigator, 'clipboard', () => ({ writeText: async () => { throw new Error('Denied'); } }) as unknown as Clipboard);
   const fallback = t.mock.method(document, 'execCommand', (command: string) => { assert.equal(command, 'copy'); assert.equal(document.querySelector('textarea')!.value, 'http://localhost/r/ABCDE'); return true; });
   await fx.click('.copy-invite'); assert.equal(fallback.mock.callCount(), 1); assert.equal(document.querySelector('textarea'), null);
+});
+
+test('a desktop invite copies the public HTTPS room link', async t => {
+  mockDesktop(t, () => null);
+  const write = t.mock.fn(async (_text: string) => {});
+  t.mock.getter(navigator, 'clipboard', () => ({ writeText: write }) as unknown as Clipboard);
+  const fx = await mount(t, '/r/ABCDE', saved);
+  await fx.receive(joined());
+  await fx.click('.copy-invite');
+  assert.deepEqual(write.mock.calls[0].arguments, ['https://play.example.test/r/ABCDE']);
 });
 
 test('reconnect restores an existing room even though its layout remains mounted', async t => {

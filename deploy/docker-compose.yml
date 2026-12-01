@@ -6,6 +6,7 @@ services:
     restart: unless-stopped
     environment:
       ALLOWED_ORIGINS: https://07nghiep.site
+      STAGING_DESKTOP_ORIGIN: "${STAGING_DESKTOP_ORIGIN:-}"
     networks: [betodemy-network]
     labels:
       - traefik.enable=true
