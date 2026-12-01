@@ -1492,9 +1492,6 @@
 }
 
 .game-werewolf .saloon-waiting.with-settings {
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 16px;
-  padding: 48px 16px 24px;
   background: radial-gradient(circle at 38% 46%, #161d31 0%, #080b14 78%);
 }
 
@@ -1575,16 +1572,6 @@
     bottom: 12px;
     left: 16px;
   }
-}
-
-.game-werewolf .saloon-waiting.with-settings .waiting-options {
-  width: 100%;
-  padding-bottom: 0;
-  align-self: start;
-}
-
-.game-werewolf .saloon-waiting.with-settings .waiting-options > .game-werewolf {
-  width: 100%;
 }
 
 /* Waiting Room Settings (Saloon Poster parchment style matching BANG!) */
@@ -1820,25 +1807,7 @@
   width: 100%;
 }
 
-@media (width < 1360px), (max-height: 560px) {
-  .game-werewolf .saloon-waiting.with-settings {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .game-werewolf .saloon-waiting.with-settings .waiting-options {
-    max-width: 680px;
-    justify-self: center;
-  }
-}
-
 @media (width < 1000px), (max-height: 560px) {
-  .game-werewolf .saloon-waiting.with-settings {
-    padding: 44px 0 20px;
-    display: grid;
-  }
-  .game-werewolf .ww-settings {
-    width: calc(100% - 40px);
-    margin: 0 auto;
-  }
   .game-werewolf .ww-stepper button {
     width: 36px;
     height: 36px;

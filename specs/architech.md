@@ -66,20 +66,24 @@ Bổ sung cho các mục trên; chốt khi M1 xong.
 - JSON qua WebSocket, mỗi message có trường `v` (version).
 - Client gửi: tạo phòng, vào phòng, vào lại (token), bắt đầu, hành động trong ván.
 - Server gửi: trạng thái phòng, **chuỗi event** của ván (đã lọc theo người nhận; khán giả nhận bản công khai) cùng số thứ tự, lỗi.
-- Khi vào lại: server gửi **snapshot** (`GameSnapshot{seq, seats, view}` với `view` là `GameView` đã lọc theo người nhận: người chơi, khán giả hoặc người bị loại), sau đó tiếp tục bằng event.
+- Khi vào lại, server gửi **snapshot** (`GameSnapshot{seq, seats, view, clock_ms?}` với `view` là `GameView` đã lọc theo người chơi, khán giả hoặc người bị loại), sau đó tiếp tục bằng event.
 - Frontend dùng chuỗi event để diễn animation (`motion`) thay vì chỉ so sánh hai snapshot.
 
-### Message (protocol v10) **[Chốt]**
+### Message (protocol v14) **[Chốt]**
 
-Mọi message có `v` và `type` (snake_case). Hiện `v = 10`. Client và server phải cập nhật cùng nhau mỗi khi đổi giao thức.
+Mọi message có `v` và `type` (snake_case). Hiện `v = 14`. Client và server phải cập nhật cùng nhau mỗi khi đổi giao thức.
 
-- **Client gửi:** `create_room{nickname, game}`, `join_room{room_code, nickname}`, `rejoin_room{room_code, token}`, `leave_room`, `take_seat`, `change_game{game}`, `start_game`, `update_settings{settings}`, `game_action{action}`, `host_skip`, `end_game`, `ping{nonce}`.
+- **Client gửi:** `create_room{nickname, game}`, `join_room{room_code, nickname}`, `rejoin_room{room_code, token}`, `leave_room`, `take_seat`, `change_game{game}`, `start_game`, `update_settings{settings}`, `game_action{action}`, `host_skip`, `transfer_host{member}` (chỉ chủ phòng; người nhận phải đang online), `end_game`, `ping{nonce}`.
 - **Đổi game:** Chủ phòng dùng `change_game` khi phòng đang chờ và game đích đã bật. Khi chọn game khác, server dùng cài đặt mặc định và giới hạn ghế của game mới, đưa mọi người về khán giả rồi gửi `room_state`. Mã phòng, thành viên và token vào lại được giữ. Chọn lại game hiện tại giữ ghế và cài đặt đang dùng.
 - **Server gửi:** `joined{room_code, token, room, game, voice_enabled}` (trả lời create/join/rejoin; `game` là snapshot ván nếu đang chơi), `room_state{room}`, `game_started{seq, seats, view}`, `game_update{seq, update}`, `game_over{seq, update}`, `left`, `pong{nonce}`, `error{code, message}`. Với `unsupported_version`, `v` của khung lỗi lặp lại `v` client đã gửi để client cũ đọc được mã lỗi thay vì loại khung vì lệch phiên bản.
 - **Thoại phòng** dùng `voice_token{nonce}` và `voice_leave{nonce}` trên WebSocket của thành viên hiện hành. Phản hồi riêng cho người yêu cầu gồm `voice_token_result{nonce,result}` (ok với URL, JWT và hạn Unix giây, hoặc error với mã lỗi thoại) và `voice_leave_result{nonce,error}` (null nếu đã bỏ quyền cấp JWT cho lượt cũ). Thoại giữ nguyên khi ghế, pha, ván hoặc game thay đổi. Gói thoại dùng nonce riêng và không đổi `seq`.
 - **Payload theo game** là enum có tag `game` + payload có type, **không dùng JSON tự do**: `GameSettings`, `GameAction`, `GameView` (`{game, payload}`), `GameDelta` (`{game, events, view}`). Mỗi game có kiểu riêng; event đi qua wrapper chỉ tạo được bằng hàm lọc theo người nhận (doctest `compile_fail` chặn đưa state/event thô vào wire).
-- **`room`** (`RoomView`): `code`, `game` (`bang`|`uno`|`werewolf`), `settings` (`GameSettings`), `phase` (`waiting`|`playing`), `host`, `you`, `min_players`, `max_players`, `members[]` gồm `id`, `nickname`, `role` (`player`|`spectator`), `online`.
+- **`room`** (`RoomView`): `code`, `game` (`bang`|`uno`|`werewolf`|`cats`), `settings` (`GameSettings`), `phase` (`waiting`|`playing`), `host`, `you`, `min_players`, `max_players`, `members[]` gồm `id`, `nickname`, `role` (`player`|`spectator`), `online`.
+- **`first_person`** là tùy chọn boolean của BANG!, mặc định tắt khi thiếu trường. Chủ phòng chỉnh trong pha chờ qua `update_settings`. Mỗi client dùng bàn 3D khi phòng bật và trình duyệt hỗ trợ WebGL 2.
+- **Hiện diện tại bàn:** Client gửi `table_presence{presence}`. Nền tảng chỉ nhận từ kết nối giữ ghế trong ván đang chạy và chuyển `table_presence{player,presence}` cho các thành viên khác cùng phòng, kể cả khán giả. `presence` có dạng `{game,payload}` với kiểu do module game quy định. Cập nhật hợp lệ cách nhau tối thiểu 150 ms mỗi kết nối. Khi có cập nhật đang hiệu lực, `payload: null` xóa ngay cả trong khoảng 150 ms. Bản tin không đổi `seq` và không được ghi vào snapshot hay phát lại.
+- **Payload BANG!:** Trong ván bật `first_person`, `{game:"bang",payload:{yaw,pitch,dx,dz}}` chuyển góc nhìn theo ghế. `yaw` thuộc [−100°, +100°] và `pitch` thuộc [−85°, +5°], cùng bước 5°. `dx` và `dz` là hai số nguyên bắt buộc, biểu thị độ lệch so với ghế theo bước 0,1 đơn vị. `dx` dương ở bên phải, `dz` âm về phía bàn. Server nhận `dx` từ −22 đến +22 và `dz` từ −65 đến 0. Vị trí ngồi có `dx=0` và `dz=0`. Client gửi `payload: null` khi rời bàn 3D.
 - **`seq`:** `u32` riêng mỗi ván; `game_started` = 0 và batch setup cũng mang 0; mỗi bước thành công tăng đúng 1 tại một chỗ trong adapter; gói bị từ chối không tăng; `joined.game.seq` là mốc hiện tại.
+- **`clock_ms`** là trường `u32` tùy chọn trong `game_started`, `game_update`, `game_over` và `joined.game`. Chỉ BANG! có giới hạn giờ mới gửi số mili giây còn lại tại lúc tạo bản tin, tối thiểu là 0. Hạn được đặt lại sau mỗi hành động thành công. Khi ván kết thúc, server gửi 0 và client ẩn đồng hồ.
 - **Mã lỗi:** `unsupported_version`, `invalid_message`, `room_not_found`, `nickname_taken`, `invalid_nickname`, `invalid_token`, `already_in_room`, `not_in_room`, `not_host`, `wrong_phase`, `not_enough_players`, `no_free_seat`, `server_busy`, `illegal_action`, `invalid_settings`, `game_unavailable` (game chưa bật).
 
 ## 4. Giao diện chung
@@ -94,7 +98,7 @@ Mọi message có `v` và `type` (snake_case). Hiện `v = 10`. Client và serve
 
 ## 6. Ranh giới giữa nền tảng và game
 
-- **Nền tảng** lo phòng, ghế, kết nối, phiên, thoại theo phòng và chuyển action/event giữa client và engine.
+- **Nền tảng** lo phòng, ghế, kết nối, phiên, thoại theo phòng và chuyển action/event hoặc hiện diện tại bàn. Module game quyết định khi nào hiện diện tại bàn được bật và payload nào hợp lệ.
 - **Game** sở hữu mọi thứ còn lại: luật, bài, trạng thái, hành động mặc định khi hết giờ chờ, tài nguyên hình ảnh, giao diện bàn chơi, bất biến để test. Tất cả nằm trong `specs/games/<game>/`.
 
 ## 7. Hợp đồng module game **[Chốt]**
@@ -102,7 +106,7 @@ Mọi message có `v` và `type` (snake_case). Hiện `v = 10`. Client và serve
 Hướng dẫn từng bước: [../ADDING_A_GAME.md](../ADDING_A_GAME.md). Tóm tắt:
 
 - **`GameKind`** (enum hữu hạn) chọn game của phòng; tạo phòng cho game `enabled() == false` trả `game_unavailable`.
-- **`GameModule`** (`apps/server/src/games/mod.rs`, một instance tĩnh mỗi game): `enabled`, `limits`, `default_settings`, `validate_settings`, `adjust_settings` (khi số người chơi đổi ở phòng chờ), `start` (dựng `GameSession`).
+- **`GameModule`** (`apps/server/src/games/mod.rs`, một instance tĩnh mỗi game): `enabled`, `limits`, `default_settings`, `validate_settings`, `adjust_settings` (khi số người chơi đổi ở phòng chờ), `accepts_table_presence` (mặc định tắt) và `start` (dựng `GameSession`).
 - **`GameSession`**: `seq`, `seats`, `waiting_since`, `is_over`, `view`, `snapshot`, `update` (render batch của bước gần nhất), `apply`, `apply_default`, `awaited_seat`, `may_continue_abandoned`. Event thô nằm kín trong adapter.
 - **Nền tảng giữ:** ánh xạ thành viên → ghế (bất biến), `seq`, scheduler timeout offline, host, token, khán giả. **Game giữ:** luật, RNG của ván, quyền xem (ai nhận view/event nào), hành động mặc định, art, âm thanh, giao diện bàn.
 - **Web:** `games/registry.ts` có metadata nhẹ cho mọi `GameKind` và `load()` lazy trả `GameClient { Board, Settings, Root? }`; shell không import implementation game. Script `scripts/check-game-boundaries.mjs` chặn import chéo giữa `games/*` và shell → implementation.

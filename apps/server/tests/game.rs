@@ -28,7 +28,21 @@ fn snapshot(state: &GameState, player: Option<usize>) -> Value {
 }
 
 fn game_snapshot(state: &GameState, player: Option<usize>, seq: u32, seats: &Value) -> Value {
-    json!({ "seq": seq, "seats": seats, "view": snapshot(state, player) })
+    let mut snapshot = json!({ "seq": seq, "seats": seats, "view": snapshot(state, player) });
+    if let Some(clock) = expected_action_clock(state) {
+        snapshot["clock_ms"] = clock;
+    }
+    snapshot
+}
+
+fn expected_action_clock(state: &GameState) -> Option<Value> {
+    state.config.action_limit_secs.map(|secs| {
+        json!(if state.winner.is_some() {
+            0
+        } else {
+            secs * 1000
+        })
+    })
 }
 
 fn check_wire(message: &Value) {
@@ -52,6 +66,10 @@ fn check_wire(message: &Value) {
 
 impl Table {
     async fn new(count: usize, seed: u64) -> Self {
+        Self::with_action_limit(count, seed, None).await
+    }
+
+    async fn with_action_limit(count: usize, seed: u64, action_limit_secs: Option<u32>) -> Self {
         let server = TestServer::new(Config {
             game_seed: Some(seed),
             ..Config::default()
@@ -79,21 +97,23 @@ impl Table {
         } else {
             None
         };
-        clients[0]
-            .as_mut()
-            .unwrap()
-            .send(json!({"type":"start_game"}))
+        let config = bang::GameConfig {
+            roles: bang::RoleCounts::standard(count),
+            action_limit_secs,
+            ..Default::default()
+        };
+        let host = clients[0].as_mut().unwrap();
+        if let Some(secs) = action_limit_secs {
+            host.send(
+                json!({"type":"update_settings","settings":{"game":"bang","payload":config}}),
+            )
             .await;
+            host.state(|room| room["settings"]["payload"]["action_limit_secs"] == secs)
+                .await;
+        }
+        host.send(json!({"type":"start_game"})).await;
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
-        let (state, events) = bang::setup(
-            count,
-            bang::GameConfig {
-                roles: bang::RoleCounts::standard(count),
-                ..Default::default()
-            },
-            &mut rng,
-        )
-        .unwrap();
+        let (state, events) = bang::setup(count, config, &mut rng).unwrap();
         for (i, client) in clients.iter_mut().enumerate() {
             let message = client.as_mut().unwrap().until("game_started").await;
             check_wire(&message);
@@ -213,6 +233,11 @@ async fn assert_update(
     };
     let message = client.until(kind).await;
     check_wire(&message);
+    assert_eq!(
+        message.get("clock_ms"),
+        expected_action_clock(state).as_ref(),
+        "Action clock on {kind} at seq {seq}"
+    );
     assert_eq!(message["seq"], seq);
     assert_eq!(message["update"]["game"], "bang");
     assert_eq!(
@@ -345,7 +370,16 @@ async fn games_for_four_through_seven_match_engine_views_and_private_events() {
 
 #[tokio::test(start_paused = true)]
 async fn a_complete_seeded_game_crosses_websocket_then_waits_for_host_end() {
-    let mut table = Table::new(4, 42).await;
+    complete_seeded_game(None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finished_timed_bang_game_reports_zero_on_game_over_and_rejoin() {
+    complete_seeded_game(Some(30)).await;
+}
+
+async fn complete_seeded_game(action_limit_secs: Option<u32>) {
+    let mut table = Table::with_action_limit(4, 42, action_limit_secs).await;
     let mut steps = 0;
     while table.state.winner.is_none() && steps < 4096 {
         let (player, action) = bot_action(&table.state, &table.rng);
@@ -1080,6 +1114,173 @@ async fn blind_hand_slots_authorize_actor_keep_maps_private_and_resume_or_timeou
             DecisionKind::PickHandSlot { .. }
         ));
     }
+}
+
+#[tokio::test]
+async fn bang_first_person_is_broadcast_and_can_only_be_set_by_the_waiting_host() {
+    let server = TestServer::new(Config::default()).await;
+    let (mut host, joined) = server.create("Host").await;
+    let code = joined["room_code"].as_str().unwrap();
+    assert!(joined["room"]["settings"]["payload"]["first_person"].is_null());
+    let (mut guest, _) = server.join(code, "Guest").await;
+    let mut config = bang::GameConfig {
+        first_person: true,
+        ..Default::default()
+    };
+    let update = json!({"type":"update_settings","settings":{"game":"bang","payload":config}});
+    guest.send(update.clone()).await;
+    guest.error("not_host").await;
+    host.send(update).await;
+    for client in [&mut host, &mut guest] {
+        client
+            .state(|room| room["settings"]["payload"]["first_person"] == true)
+            .await;
+    }
+    let (_third, third) = server.join(code, "P3").await;
+    let (_fourth, fourth) = server.join(code, "P4").await;
+    assert_eq!(third["room"]["settings"]["payload"]["first_person"], true);
+    assert_eq!(fourth["room"]["settings"]["payload"]["first_person"], true);
+    host.send(json!({"type":"start_game"})).await;
+    host.until("game_started").await;
+    config.first_person = false;
+    host.send(json!({"type":"update_settings","settings":{"game":"bang","payload":config}}))
+        .await;
+    host.error("wrong_phase").await;
+    let (_, spectator) = server.join(code, "Watcher").await;
+    assert_eq!(
+        spectator["room"]["settings"]["payload"]["first_person"],
+        true
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn bang_reports_the_remaining_action_clock_on_start_update_and_rejoin() {
+    let server = TestServer::new(Config {
+        game_seed: Some(7),
+        ..Config::default()
+    })
+    .await;
+    let (mut host, joined) = server.create("Host").await;
+    let room_code = joined["room_code"].as_str().unwrap();
+    let mut guests = Vec::new();
+    for i in 1..4 {
+        guests.push(server.join(room_code, &format!("P{i}")).await.0);
+    }
+    let settings = bang::GameConfig {
+        action_limit_secs: Some(30),
+        ..Default::default()
+    };
+    host.send(json!({"type":"update_settings","settings":{"game":"bang","payload":settings}}))
+        .await;
+    host.state(|room| room["settings"]["payload"]["action_limit_secs"] == 30)
+        .await;
+    host.send(json!({"type":"start_game"})).await;
+    assert_eq!(host.until("game_started").await["clock_ms"], 30_000);
+    assert_eq!(host.until("game_update").await["clock_ms"], 30_000);
+
+    tokio::time::advance(Duration::from_millis(5_250)).await;
+    let (mut spectator, watching) = server.join(room_code, "Watcher").await;
+    assert_eq!(watching["game"]["clock_ms"], 24_750);
+    assert_eq!(
+        watching["game"]["view"]["payload"]["perspective"],
+        "spectator"
+    );
+    let mut rejoined = server.connect().await;
+    rejoined
+        .send(json!({"type":"rejoin_room","room_code":room_code,"token":joined["token"]}))
+        .await;
+    assert_eq!(rejoined.until("joined").await["game"]["clock_ms"], 24_750);
+
+    rejoined.send(json!({"type":"host_skip"})).await;
+    for client in [&mut rejoined, &mut spectator] {
+        let update = client.until("game_update").await;
+        assert_eq!(update["seq"], 1);
+        assert_eq!(update["clock_ms"], 30_000);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cats_can_start_and_complete_a_turn_over_websocket() {
+    let server = TestServer::new(Config {
+        game_seed: Some(23),
+        ..Config::default()
+    })
+    .await;
+    let mut host = server.connect().await;
+    host.send(json!({"type":"create_room","game":"cats","nickname":"Host"}))
+        .await;
+    let joined = host.until("joined").await;
+    let room_code = joined["room_code"].as_str().unwrap().to_owned();
+    let host_token = joined["token"].as_str().unwrap().to_owned();
+
+    // Host can toggle expansion settings while alone in the waiting room
+    host.send(json!({
+        "type": "update_settings",
+        "settings": {
+            "game": "cats",
+            "payload": { "imploding": false, "streaking": true, "barking": true }
+        }
+    }))
+    .await;
+    host.state(|room| room["settings"]["payload"]["imploding"] == false)
+        .await;
+
+    let (mut guest, _) = server.join(&room_code, "Guest").await;
+
+    host.send(json!({
+        "type": "update_settings",
+        "settings": {
+            "game": "cats",
+            "payload": { "imploding": true, "streaking": true, "barking": true }
+        }
+    }))
+    .await;
+    host.state(|room| room["settings"]["game"] == "cats").await;
+    guest.state(|room| room["settings"]["game"] == "cats").await;
+
+    host.send(json!({"type":"start_game"})).await;
+    let started = host.until("game_started").await;
+    let guest_started = guest.until("game_started").await;
+    assert!(started.get("clock_ms").is_none());
+    assert!(guest_started.get("clock_ms").is_none());
+    assert_eq!(started["seq"], 0);
+    assert_eq!(started["view"]["game"], "cats");
+    assert_eq!(guest_started["view"]["game"], "cats");
+    assert!(started["view"]["payload"]["view"]["hand"].is_array());
+    assert!(
+        started["view"]["payload"]["view"]["table"]["settings"]["imploding"].as_bool()
+            == Some(true)
+    );
+
+    let turn = started["view"]["payload"]["view"]["table"]["decision"]["player"]
+        .as_u64()
+        .unwrap() as usize;
+    let actor = if turn == 0 { &mut host } else { &mut guest };
+    actor
+        .send(json!({"type":"game_action","action":{"game":"cats","payload":{"type":"draw"}}}))
+        .await;
+    let mut update = actor.until("game_update").await;
+    while update["seq"] == 0 {
+        update = actor.until("game_update").await;
+    }
+    assert_eq!(update["seq"], 1);
+    assert_eq!(update["update"]["game"], "cats");
+    assert!(update.get("clock_ms").is_none());
+
+    // Rejoin preserves current snapshot seq
+    let mut rejoined = server.connect().await;
+    rejoined
+        .send(json!({"type":"rejoin_room","room_code":room_code,"token":host_token}))
+        .await;
+    let snap = rejoined.until("joined").await;
+    assert_eq!(snap["game"]["seq"], 1);
+    assert_eq!(snap["game"]["view"]["game"], "cats");
+    assert!(snap["game"].get("clock_ms").is_none());
+
+    // Host can end game and return to waiting
+    rejoined.send(json!({"type":"end_game"})).await;
+    rejoined.state(|room| room["phase"] == "waiting").await;
+    guest.state(|room| room["phase"] == "waiting").await;
 }
 
 #[tokio::test(start_paused = true)]

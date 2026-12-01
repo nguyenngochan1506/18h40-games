@@ -4,6 +4,7 @@ import type { Expansion, RoleCounts } from '../../generated/protocol.ts';
 // crates/bang/src/model/expansion.rs (guarded by settings.test.ts); the room's real capacity always
 // comes from the server (`room.max_players`). Adding a pack means adding one row here.
 export const BASE_MAX_PLAYERS = 7;
+export const ACTION_LIMITS_SECS = [15, 30, 45, 60, 90] as const;
 export const expansionPacks: readonly { id: Expansion; name: string; description: string; maxPlayers: number }[] = [
   { id: 'dodge_city', name: 'Dodge City', description: 'Thêm 40 lá và 15 nhân vật; bàn tối đa 8 người.', maxPlayers: 8 },
 ];

@@ -475,6 +475,276 @@ for (const success of [true, false]) test(`real Client drag ${success ? 'waits f
   assert.equal(sample.locked, false, 'Neither path adds an extra timer to unlock input');
 });
 
+test('BANG first-person HTML overlay can play a targeted card, respond, and end the game', async t => {
+  await vite.ssrLoadModule('/src/games/bang/GameResult.tsx');
+  const { container, root, settle } = await host(t);
+  const initial = structuredClone(demoGame);
+  assert.equal(initial.view.perspective, 'player');
+  initial.view.view.table.turn.player = 0;
+  initial.view.view.table.waiting = { player: 0, pending_id: null, kind: { type: 'turn' } };
+  initial.view.view.table.players[1].in_play.push(66);
+  initial.view.view.table.players[2].in_play.push(66);
+  const sent: Action[] = [];
+  let ended = false;
+  const render = async (game: BangSnapshot) => {
+    await act(async () => root.render(createElement(GameBoard, {
+      game, room: demoRoom, sendAction: action => sent.push(action),
+      endGame: () => { ended = true; }, firstPersonScene: (_enabled, targets) => createElement('div', { 'data-test-scene': '' }, targets),
+    })));
+    await settle();
+  };
+  const button = (selector: string) => container.querySelector<HTMLButtonElement>(selector)!;
+  const click = async (selector: string) => { await act(async () => button(selector).click()); await settle(); };
+  const key = async (key: string) => {
+    await act(() => container.querySelector('.bang-board')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+    await settle();
+  };
+  await render(initial);
+  assert.ok(container.querySelector('.first-person-board [data-test-scene]'));
+  assert.equal(container.querySelector('.table-center'), null);
+  assert.equal(container.querySelector('.own-hand .hand-cards'), null);
+  assert.equal(button('[data-scene-target="discard"]').dataset.cardId, String(initial.view.view.table.discard_top));
+  await click('[data-scene-target="discard"]');
+  assert.ok(container.querySelector('.card-detail'));
+  await key('Escape');
+  assert.deepEqual([...container.querySelectorAll<HTMLElement>('.projected-equipment[data-card-id="66"]')].map(card => card.dataset.sceneTarget), ['card-1-66', 'card-2-66']);
+  await click('.projected-hand-card[data-card-id="1"]');
+  assert.equal(button('.projected-hand-card[data-card-id="1"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(container.querySelector('.game-arena'), null, 'projected controls replace the seat roster');
+  assert.equal(button('[data-scene-player="3"]').disabled, true, 'an eliminated standee cannot be selected');
+  await click('button[data-scene-player="1"][aria-label="Nhắm tới Minh trên ghế"]');
+  await click('.game-controls [data-primary-action="true"]:not(:disabled)');
+  assert.deepEqual(sent, [{ type: 'play', card: 1, target: 1 }]);
+
+  await render({ ...initial, seq: initial.seq + 1 });
+  await click('.projected-hand-card[data-card-id="43"]');
+  await click('.projected-equipment[data-player-id="1"][data-card-id="74"]');
+  await click('.game-controls [data-primary-action="true"]:not(:disabled)');
+  assert.deepEqual(sent.at(-1), { type: 'affect_card', card: 43, target: 1, selection: { in_play: 74 } });
+
+  await render({ ...demoGame, seq: initial.seq + 2 });
+  await key('2');
+  assert.equal(button('.projected-hand-card[data-card-id="26"]').getAttribute('aria-pressed'), 'true');
+  await click('.game-controls [data-primary-action="true"]:not(:disabled)');
+  assert.deepEqual(sent.at(-1), { type: 'respond', pending_id: 12, card: 26 });
+  await click('button[aria-label="Mở nhật ký"]');
+  assert.ok(container.querySelector('.journal-open #table-journal .game-log'));
+
+  const table = { ...initial.view.view.table, winner: 'outlaws' } as const;
+  await render({ ...demoGame, seq: initial.seq + 3, view: { perspective: 'spectator', view: table } });
+  assert.equal(container.querySelector('.projected-hand-card'), null);
+  await click('.game-result button.action');
+  assert.equal(ended, true);
+});
+
+test('BANG first-person discard keeps the pressed hand card at a fractional overlap', async t => {
+  const { container, root, settle } = await host(t);
+  const { default: ProjectedTargetLayer } = await vite.ssrLoadModule('/src/games/bang/firstPerson/ProjectedTargetLayer.tsx');
+  const { projectedFaces, projectedTargetAt } = await vite.ssrLoadModule('/src/games/bang/firstPerson/projection.ts');
+  const game = structuredClone(demoGame);
+  assert.equal(game.view.perspective, 'player');
+  const hand = [1, 26, 37, 43, 51, 2, 3, 4, 5, 6, 7, 8, 9];
+  game.view.view.hand = hand;
+  game.view.view.table.turn.player = 0;
+  game.view.view.table.waiting = { player: 0, pending_id: null, kind: { type: 'turn' } };
+  const sent: Action[] = [];
+  await act(async () => root.render(createElement(GameBoard, {
+    game, room: demoRoom, sendAction: action => sent.push(action),
+    firstPersonScene: (_enabled, targets) => createElement(ProjectedTargetLayer, null, targets),
+  })));
+  await settle();
+
+  const board = container.querySelector('.bang-board')!;
+  const layer = container.querySelector('.first-person-targets')!;
+  const cards = [...layer.querySelectorAll<HTMLButtonElement>('.projected-hand-card')];
+  const sixth = cards[5], seventh = cards[6];
+  for (const [card, left, depth] of [[sixth, 640, .7], [seventh, 658.25, .4]] as const) {
+    card.removeAttribute('data-offscreen');
+    t.mock.method(card, 'getBoundingClientRect', () => ({ left, top: 580, width: 32, height: 70 }));
+    projectedFaces.set(card, [[{ x: 0, y: 0, z: depth }, { x: 1, y: 0, z: depth }, { x: 1, y: 1, z: depth }, { x: 0, y: 1, z: depth }]]);
+  }
+  const key = (key: string) => act(() => board.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+  const picked = () => cards.filter(card => card.getAttribute('aria-pressed') === 'true').map(card => Number(card.dataset.cardId));
+  await key('Enter');
+  for (const index of [1, 2, 3, 4, 5, 6]) await key(String(index));
+  assert.deepEqual(picked(), hand.slice(0, 6));
+  assert.equal(projectedTargetAt(layer, { x: 658.5, y: 589.5 }), seventh);
+  assert.equal(projectedTargetAt(layer, { x: 658, y: 589 }), sixth);
+
+  const press = { bubbles: true, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 658.5, clientY: 589.5 };
+  const click = { bubbles: true, button: 0, detail: 1, pointerId: 1, pointerType: 'mouse', clientX: 658, clientY: 589 };
+  const Pointer = dom.PointerEvent as unknown as typeof PointerEvent;
+  const clickAtBoundary = async (card: HTMLButtonElement) => {
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      await act(() => card.dispatchEvent(new Pointer(type, type === 'click' ? click : press)));
+    }
+  };
+  await clickAtBoundary(seventh);
+  assert.deepEqual(picked(), hand.slice(0, 7));
+
+  // The DOM's stacking order can also disagree with the depth at the pressed pixel.
+  await clickAtBoundary(sixth);
+  assert.deepEqual(picked(), hand.slice(0, 6));
+  await key('7');
+  await key('8');
+  await key('9');
+  await act(() => cards[9].click());
+  await key('Enter');
+  assert.deepEqual(sent, [{ type: 'end_turn', discard: hand.slice(0, 10) }]);
+});
+
+test('BANG first-person drag uses the standee projection at drop time', async t => {
+  const { container, root, settle } = await host(t);
+  const game = structuredClone(demoGame);
+  assert.equal(game.view.perspective, 'player');
+  game.view.view.table.turn.player = 0;
+  game.view.view.table.waiting = { player: 0, pending_id: null, kind: { type: 'turn' } };
+  const sent: Action[] = [];
+  let drag!: ReturnType<typeof DragHook>;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, '__bangDragProbe');
+  Object.defineProperty(globalThis, '__bangDragProbe', { configurable: true, value: ({ controller }: { controller: typeof drag }) => { drag = controller; } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, '__bangDragProbe', previous); else Reflect.deleteProperty(globalThis, '__bangDragProbe'); });
+  await act(async () => root.render(createElement(GameBoard, {
+    game, room: demoRoom, sendAction: (action: Action) => sent.push(action),
+    firstPersonScene: (_enabled, targets) => createElement('div', null, targets),
+  })));
+  await settle();
+  const { projectedFaces } = await vite.ssrLoadModule('/src/games/bang/firstPerson/projection.ts');
+  const standee = container.querySelector<HTMLElement>('[data-scene-player="1"]')!;
+  standee.removeAttribute('data-offscreen');
+  projectedFaces.set(standee, [[{ x: .12, y: 0, z: .4 }, { x: 1, y: .1, z: .4 }, { x: .88, y: 1, z: .4 }, { x: 0, y: .9, z: .4 }]]);
+  const home = { x: 80, y: 650, width: 48, height: 80 };
+  const card = container.querySelector<HTMLElement>('.projected-hand-card[data-card-id="1"]')!;
+  assert.ok(card.classList.contains('can-drag'));
+  t.mock.method(card, 'getBoundingClientRect', () => home);
+  let rect = { x: 100, y: 130, width: 80, height: 100 };
+  t.mock.method(standee, 'getBoundingClientRect', () => ({ ...rect, left: rect.x, top: rect.y }));
+  await act(() => drag.props(Number(card.dataset.cardId)).start(card.getBoundingClientRect()));
+  assert.ok(standee.classList.contains('drop-ready'));
+  rect = { ...rect, x: 240 };
+  await act(() => drag.props(1).move({ x: 241, y: 131 }));
+  assert.equal(standee.classList.contains('drop-over'), false);
+  const point = { x: 270, y: 150 };
+  await act(() => drag.props(1).move(point));
+  assert.ok(standee.classList.contains('drop-over'));
+  await act(() => { assert.ok(drag.props(1).end(point, home)); });
+  assert.deepEqual(sent, [{ type: 'play', card: 1, target: 1 }]);
+  const table = container.querySelector<HTMLElement>('[data-scene-target="table"]')!;
+  table.removeAttribute('data-offscreen');
+  t.mock.method(table, 'getBoundingClientRect', () => ({ x: 400, y: 200, width: 140, height: 100 }));
+  const beer = container.querySelector<HTMLElement>('.projected-hand-card[data-card-id="37"]')!;
+  assert.ok(beer.classList.contains('can-drag'));
+  const tablePoint = { x: 450, y: 250 };
+  await act(() => drag.props(37).start(home));
+  await act(() => drag.props(37).move(tablePoint));
+  assert.ok(table.classList.contains('drop-over'));
+  await act(() => { assert.ok(drag.props(37).end(tablePoint, home)); });
+  assert.deepEqual(sent.at(-1), { type: 'play', card: 37, target: null });
+});
+
+test('BANG first-person equipment hover follows the nearest face within one DOM target', async t => {
+  const { projectedFaces } = await vite.ssrLoadModule('/src/games/bang/firstPerson/projection.ts');
+  const { container, root, settle } = await host(t);
+  await act(async () => root.render(createElement(GameBoard, {
+    game: demoGame, room: demoRoom,
+    firstPersonScene: (_enabled, targets) => createElement('div', { className: 'first-person-targets' }, targets),
+  })));
+  await settle();
+  const barrel = container.querySelector<HTMLElement>('.projected-equipment[data-card-id="63"]')!;
+  const schofield = container.querySelector<HTMLElement>('.projected-equipment[data-card-id="74"]')!;
+  for (const [node, depths] of [[barrel, [.2, .8, .8, .2]], [schofield, [.45, .45, .45, .45]]] as const) {
+    node.removeAttribute('data-offscreen');
+    t.mock.method(node, 'getBoundingClientRect', () => ({ left: 50, top: 100, width: 100, height: 70, right: 150, bottom: 170 }));
+    projectedFaces.set(node, [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }]
+      .map((point, index) => ({ ...point, z: depths[index] }))]);
+  }
+  const move = async (type: string, clientX: number) => {
+    await act(() => { schofield.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY: 135 })); });
+    await settle();
+  };
+  await move('pointerover', 75);
+  assert.equal(container.querySelector<HTMLElement>('[data-scene-hover]')?.dataset.cardId, '63');
+  assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, 'Barrel');
+  await move('pointermove', 125);
+  assert.equal(container.querySelector<HTMLElement>('[data-scene-hover]')?.dataset.cardId, '74');
+  assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, 'Schofield');
+  await move('pointerout', 160);
+  assert.equal(container.querySelector('[data-scene-hover]'), null);
+  assert.equal(document.querySelector('[role="tooltip"] strong')?.textContent, undefined);
+});
+
+test('BANG spectator countdown uses receipt time, warns at ten and follows new game frames', async t => {
+  const { container, root, settle } = await host(t);
+  const room = { ...demoRoom, you: 'spectator' };
+  const source = demoGame.view;
+  const table = source.perspective === 'player' ? source.view.table : source.view;
+  const view = { perspective: 'spectator', view: table } as const;
+  const initial = receiveGameState(initialGameState, {
+    v: PROTOCOL_VERSION, type: 'joined', voice_enabled: false, room_code: room.code, token: 'test', room,
+    game: { seq: 17, seats: demoGame.seats, view: { game: 'bang', payload: view }, clock_ms: 12_000 },
+  });
+  let receive!: (message: ServerMessage) => void;
+  function Harness() {
+    const [sync, setSync] = useState(initial);
+    const consume = useCallback((through: number) => setSync(current => consumeFrames(current, through)), []);
+    receive = message => {
+      const receivedAt = performance.now();
+      setSync(current => receiveGameState(current, message, receivedAt));
+    };
+    return createElement(ClientBoard, { room, sync, consume, pending: false, disabled: false, requestVersion: 0, actionError: null, actionErrorCode: null, fxEnabled: false, roomMenu: null, sendAction() {}, endGame() {}, leaveRoom() {}, hostSkip() {} });
+  }
+  const timer = () => container.querySelector('.turn-banner-slot [role="timer"]');
+  const warning = () => container.querySelector('.turn-banner-slot .sr-only[aria-live="polite"]')?.textContent;
+  const tick = async (ms: number) => act(() => t.mock.timers.tick(ms));
+  await tick(1000);
+  await act(async () => root.render(createElement(Harness)));
+  await settle();
+  assert.match(container.querySelector('.turn-banner')!.textContent!, /^Hân đang/);
+  assert.equal(timer()?.textContent, '11 giây');
+  assert.equal(timer()?.closest('[aria-live]'), null);
+  assert.equal(warning(), '');
+  await tick(500);
+  assert.equal(timer()?.textContent, '10 giây');
+  assert.ok(timer()?.classList.contains('is-urgent'));
+  assert.equal(warning(), 'Còn 10 giây để hành động.');
+  await tick(1000);
+  assert.equal(timer()?.textContent, '9 giây');
+  assert.equal(warning(), '');
+  await tick(9000);
+  assert.equal(timer()?.textContent, '0 giây');
+  await tick(1000);
+  assert.equal(timer()?.textContent, '0 giây');
+
+  const update: Extract<ServerMessage, { type: 'game_update' }> = { v: PROTOCOL_VERSION, type: 'game_update', seq: 18, clock_ms: 30_000, update: { game: 'bang', view, events: [] } };
+  await act(() => receive(update));
+  await settle();
+  assert.equal(timer()?.textContent, '30 giây');
+  assert.equal(timer()?.classList.contains('is-urgent'), false);
+  await tick(2000);
+  assert.equal(timer()?.textContent, '28 giây');
+  await act(() => receive({ ...update, seq: 19 }));
+  await settle();
+  assert.equal(timer()?.textContent, '30 giây');
+  await act(() => receive({ ...update, seq: 20, clock_ms: undefined }));
+  await settle();
+  assert.equal(timer(), null);
+  await act(() => receive({ ...update, seq: 21 }));
+  await settle();
+  assert.equal(timer()?.textContent, '30 giây');
+  assert.ok(table.waiting);
+  const nextTable = { ...table, waiting: { ...table.waiting, player: 1 } };
+  await act(() => receive({ ...update, seq: 22, clock_ms: 15_000, update: { game: 'bang', events: [], view: { ...view, view: nextTable } } }));
+  await tick(0);
+  assert.deepEqual([
+    container.querySelector('.turn-banner')?.textContent,
+    timer()?.textContent,
+  ], ['Minh đang phản ứng', '15 giây']);
+  await act(() => receive({ ...update, type: 'game_over', seq: 23, clock_ms: 0, update: { game: 'bang', events: [], view: { ...view, view: { ...table, waiting: null, winner: 'outlaws' } } } }));
+  await settle();
+  assert.equal(timer(), null);
+  assert.equal(warning(), '');
+});
+
 test('BANG member list rotates from the viewer seat, keeping offline members and removing departed ones', async t => {
   const width = Object.getOwnPropertyDescriptor(window, 'innerWidth'), height = Object.getOwnPropertyDescriptor(window, 'innerHeight');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
@@ -518,7 +788,7 @@ const dodgeCity = (() => {
   };
 })();
 
-async function dodgeBoard(t: TestContext, hand: number[], waiting: DecisionKind, tweak?: (table: import('../../generated/protocol.ts').SpectatorView) => void) {
+async function dodgeBoard(t: TestContext, hand: number[], waiting: DecisionKind, tweak?: (table: import('../../generated/protocol.ts').SpectatorView) => void, firstPerson = false) {
   const { container, root, settle } = await host(t);
   const game = structuredClone(demoGame);
   if (game.view.perspective !== 'player') throw Error('Player fixture required');
@@ -528,26 +798,32 @@ async function dodgeBoard(t: TestContext, hand: number[], waiting: DecisionKind,
   table.waiting = { player: 0, pending_id: waiting.type === 'turn' ? null : 70, kind: waiting };
   tweak?.(table);
   const sent: Action[] = [];
-  await act(async () => root.render(createElement(GameBoard, { game, room: demoRoom, sendAction: action => sent.push(action) })));
+  await act(async () => root.render(createElement(GameBoard, { game, room: demoRoom, sendAction: action => sent.push(action),
+    firstPersonScene: firstPerson ? (_enabled, targets) => createElement('div', { className: 'first-person-targets' }, targets) : undefined })));
   await settle();
-  const hold = async (card: number) => { await act(() => container.querySelector<HTMLButtonElement>(`.own-hand .hand-cards [data-card-id="${card}"]`)!.click()); await settle(); };
-  const radio = async (name: string, label: RegExp) => { await act(() => [...container.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`)].find(input => label.test(input.parentElement!.textContent!))!.click()); await settle(); };
-  const aim = async (player: number) => { await act(() => container.querySelector<HTMLButtonElement>(`[data-player-id="${player}"] button[aria-label^="Nhắm tới"]`)!.click()); await settle(); };
+  const click = async (selector: string) => {
+    await act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+    await settle();
+  };
+  const hold = (card: number) => click(`.own-hand .hand-cards [data-card-id="${card}"], .projected-hand-card[data-card-id="${card}"]`);
+  const aim = (player: number) => click(`[data-player-id="${player}"] button[aria-label^="Nhắm tới"], button[data-player-id="${player}"][aria-label^="Nhắm tới"]`);
+  const blind = (player: number) => click(`[data-seat-choice="${player}"]`);
+  const equipment = (player: number, card: number) => click(`[data-player-id="${player}"] .equipment-card[data-card-id="${card}"], .projected-equipment[data-player-id="${player}"][data-card-id="${card}"]`);
   const play = async () => { const panel = [...container.querySelectorAll('.game-controls')].at(-1)!; await act(() => panel.querySelector<HTMLButtonElement>('[data-primary-action="true"]:not(:disabled)')!.click()); await settle(); };
   const playDisabled = () => [...container.querySelectorAll('.game-controls')].at(-1)!.querySelector<HTMLButtonElement>('button.action:not(.secondary)')!.disabled;
-  return { container, sent, hold, radio, aim, play, playDisabled, settle };
+  return { container, sent, hold, aim, blind, equipment, play, playDisabled, settle };
 }
 
-for (const [kind, target] of [['punch', 1], ['springfield', 2]] as const) test(`${kind} needs a target${kind === 'springfield' ? ' and an extra discard' : ''} and sends the right action`, async t => {
+for (const [kind, target, firstPerson] of [['punch', 1, false], ['springfield', 2, false], ['springfield', 2, true]] as const) test(`BANG ${firstPerson ? '3D' : '2D'} ${kind} needs a target${kind === 'springfield' ? ' and an extra discard' : ''} and sends the right action`, async t => {
   const id = await dodgeCity();
-  const { container, sent, hold, radio, aim, play, playDisabled } = await dodgeBoard(t, [id(kind), 1, 26], { type: 'turn' });
+  const { container, sent, hold, aim, play, playDisabled } = await dodgeBoard(t, [id(kind), 1, 26], { type: 'turn' }, undefined, firstPerson);
   await hold(id(kind));
   if (kind === 'springfield') {
-    assert.match([...container.querySelectorAll('.game-controls [role="status"]')].at(-1)!.textContent!, /Chọn thêm 1 lá trên tay để bỏ/);
+    assert.match(container.querySelector('.decision-progress')!.textContent!, /Bỏ 1 lá/);
     await aim(target);
     assert.equal(playDisabled(), true, 'The extra discard is still missing');
-    await radio('extra-discard', /Missed/);
-  } else assert.equal(container.querySelector('input[name="extra-discard"]'), null, 'Punch costs nothing extra');
+    await hold(26);
+  } else assert.equal(container.querySelector('[data-discard-choice]'), null, 'Punch costs nothing extra');
   await aim(target);
   await play();
   assert.deepEqual(sent, [kind === 'springfield' ? { type: 'play_with_discard', card: id(kind), discard: 26, target } : { type: 'play', card: id(kind), target }]);
@@ -558,7 +834,7 @@ test('tequila can target yourself and needs an extra discard', async t => {
   const tequila = await dodgeBoard(t, [id('tequila'), 1, 26], { type: 'turn' });
   await tequila.hold(id('tequila'));
   await tequila.aim(0);
-  await tequila.radio('extra-discard', /BANG!/);
+  await tequila.hold(1);
   await tequila.play();
   assert.deepEqual(tequila.sent, [{ type: 'play_with_discard', card: id('tequila'), discard: 1, target: 0 }]);
 });
@@ -569,7 +845,7 @@ test('whisky has no target and needs an extra discard', async t => {
   await whisky.hold(id('whisky'));
   assert.equal(whisky.container.querySelector('button[aria-label^="Nhắm tới"]'), null, 'Whisky heals its player and has no target');
   assert.equal(whisky.playDisabled(), true);
-  await whisky.radio('extra-discard', /Missed/);
+  await whisky.hold(26);
   await whisky.play();
   assert.deepEqual(whisky.sent, [{ type: 'play_with_discard', card: id('whisky'), discard: 26, target: null }]);
 });
@@ -587,9 +863,9 @@ test('rag time takes a blind hand card from another player', async t => {
   const hand = await dodgeBoard(t, [id('rag_time'), 1], { type: 'turn' });
   await hand.hold(id('rag_time'));
   await hand.aim(1);
-  await hand.radio('extra-discard', /BANG!/);
+  await hand.hold(1);
   assert.equal(hand.playDisabled(), true, 'The taken card is still missing');
-  await hand.radio('affect-card', /Chọn mù/);
+  await hand.blind(1);
   await hand.play();
   assert.deepEqual(hand.sent, [{ type: 'affect_with_discard', card: id('rag_time'), discard: 1, target: 1, selection: 'hand' }]);
 });
@@ -599,22 +875,47 @@ test('rag time takes a table card, including from yourself', async t => {
   const table = await dodgeBoard(t, [id('rag_time'), 1], { type: 'turn' });
   await table.hold(id('rag_time'));
   await table.aim(0);
-  await table.radio('extra-discard', /BANG!/);
-  await table.radio('affect-card', /Bài trước mặt/);
+  await table.hold(1);
+  await table.equipment(0, 78);
   await table.play();
   assert.deepEqual(table.sent, [{ type: 'affect_with_discard', card: id('rag_time'), discard: 1, target: 0, selection: { in_play: 78 } }]);
 });
 
-test('brawl asks for one choice per other living player who still has a card', async t => {
+for (const firstPerson of [false, true]) test(`BANG ${firstPerson ? '3D' : '2D'} Brawl opens each player's choices from progress and syncs the seat`, async t => {
   const id = await dodgeCity();
-  const { container, sent, hold, radio, play, playDisabled } = await dodgeBoard(t, [id('brawl'), 1], { type: 'turn' }, table => { table.players[2].hand_count = 0; table.players[2].in_play = []; });
+  const { container, sent, hold, equipment, play, playDisabled, settle } = await dodgeBoard(t, [id('brawl'), 1], { type: 'turn' }, table => { table.players[2].hand_count = 0; table.players[2].in_play = []; }, firstPerson);
+  const step = (player: number) => container.querySelector<HTMLButtonElement>(`[data-decision-step="seat-${player}"]`)!;
+  const quick = (player: number) => [...container.querySelectorAll<HTMLButtonElement>(firstPerson
+    ? `button[data-quick-seat="${player}"]` : `[data-quick-seat="${player}"] button`)];
   await hold(id('brawl'));
-  const groups = [...container.querySelectorAll('fieldset legend')].map(legend => legend.textContent);
-  assert.deepEqual(groups.filter(text => text!.startsWith('Brawl:')).length, 2, 'Players 1 and 4 are asked; 2 is empty and 3 is dead');
-  await radio('extra-discard', /BANG!/);
-  await radio('brawl-1', /Chọn mù/);
+  assert.equal(container.querySelectorAll('[data-decision-step^="seat-"]').length, 2, 'Empty and dead seats have no step');
+  await hold(1);
+  assert.equal(step(1).getAttribute('aria-expanded'), 'true', 'The first incomplete player opens after paying the cost');
+  await act(async () => step(4).click());
+  assert.deepEqual(quick(4).flatMap(card => card.dataset.cardId ? [Number(card.dataset.cardId)] : []), [65]);
+  assert.equal(quick(1).length, 0);
+  await act(async () => step(1).click());
+  assert.equal(step(1).getAttribute('aria-current'), 'step');
+  assert.deepEqual(quick(1).flatMap(card => card.dataset.cardId ? [Number(card.dataset.cardId)] : []).sort(), [63, 74]);
+  const hidden = quick(1).find(card => !card.hasAttribute('data-card-id'))!;
+  assert.ok(hidden);
+  assert.ok(!hidden.dataset.tip && !hidden.querySelector('.card-face'));
+  if (!firstPerson) assert.match(hidden.querySelector('img')!.getAttribute('src')!, /back/i);
+  const visible = quick(1).find(card => card.dataset.cardId === '63')!;
+  await act(async () => visible.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })));
+  assert.ok(container.querySelector('.card-detail h3'));
+  assert.equal(step(1).hasAttribute('data-done'), false);
+  await act(async () => container.querySelector<HTMLButtonElement>('.card-detail .detail-close')!.click());
+  await settle();
+  await act(async () => hidden.click());
+  assert.equal(step(1).hasAttribute('data-done'), true);
+  assert.equal(step(4).getAttribute('aria-expanded'), 'true', 'The picker advances to the next player');
+  assert.equal(container.querySelector('[data-seat-choice="1"]')?.getAttribute('aria-pressed'), 'true');
   assert.equal(playDisabled(), true, 'One player is still missing');
-  await radio('brawl-4', /Bài trước mặt/);
+  await act(async () => step(1).click());
+  assert.equal(quick(1).find(card => card.getAttribute('aria-pressed') === 'true')?.hasAttribute('data-card-id'), false, 'Reopening preserves the selected card');
+  await equipment(4, 65);
+  assert.equal(quick(1).length + quick(4).length, 0);
   await play();
   assert.deepEqual(sent, [{ type: 'brawl', card: id('brawl'), discard: 1, picks: [{ target: 1, selection: 'hand' }, { target: 4, selection: { in_play: 65 } }] }]);
 });
@@ -655,7 +956,7 @@ test('binocular and hideout are placed without a target and show their distance 
 test('without expansions the board and controls look like the base game', async t => {
   const id = await dodgeCity();
   const { container } = await dodgeBoard(t, [1, 26, 43], { type: 'turn' });
-  assert.equal(container.querySelector('input[name="extra-discard"]'), null);
+  assert.equal(container.querySelector('[data-discard-choice]'), null);
   assert.ok(!container.querySelector('.bang-board')!.className.includes('seats-8'));
   assert.equal(id('punch') >= 80, true);
 });
@@ -739,7 +1040,7 @@ const overlay = (container: HTMLElement) => container.querySelector('.decision-o
 
 test('green cards and skills open an interactive panel: the quiet overlay (pointer-events none) only holds buttons', async t => {
   const id = await dodgeCity();
-  const { container, sent, settle } = await dodgeBoard(t, [1], { type: 'turn' }, table => { neutralTable(table); table.players[0].character = 'chuck_wengam'; table.players[0].in_play = [id('derringer'), id('bible')]; table.players[0].green_ready = [id('derringer')]; });
+  const { container, sent, settle, aim } = await dodgeBoard(t, [1], { type: 'turn' }, table => { neutralTable(table); table.players[0].character = 'chuck_wengam'; table.players[0].in_play = [id('derringer'), id('bible')]; table.players[0].green_ready = [id('derringer')]; });
   // Quiet state: the overlay ignores the mouse except for buttons, so it must hold no radio or checkbox.
   assert.ok(overlay(container).classList.contains('quiet-controls'));
   assert.equal(overlay(container).querySelectorAll('input').length, 0);
@@ -753,7 +1054,7 @@ test('green cards and skills open an interactive panel: the quiet overlay (point
   await pick(container, 'green-card', /Derringer/); await settle();
   const activate = () => lastPanel(container).querySelector<HTMLButtonElement>('.green-cards > button')!;
   assert.equal(activate().disabled, true, 'A target is still missing');
-  await pick(container, 'green-target', /Minh/); await settle();
+  await aim(1);
   assert.equal(activate().getAttribute('data-primary-action'), 'true', 'Enter goes to the selected action, not to End turn');
   assert.equal([...lastPanel(container).querySelectorAll('[data-primary-action="true"]')].some(button => /Kết thúc lượt/.test(button.textContent!)), false);
   await act(() => activate().click());
@@ -771,22 +1072,27 @@ test('Chuck Wengam, José Delgado and Doc Holyday act from the skills panel', as
 
 test('José discards a chosen blue card and the button counts the uses left', async t => {
   const id = await dodgeCity();
-  const { container, sent, settle } = await dodgeBoard(t, [id('barrel'), 1], { type: 'turn' }, table => { neutralTable(table); table.players[0].character = 'jose_delgado'; });
+  const { container, sent, settle, hold } = await dodgeBoard(t, [id('barrel'), 1], { type: 'turn' }, table => { neutralTable(table); table.players[0].character = 'jose_delgado'; });
   await openPanel(container, /Kỹ năng nhân vật/); await settle();
-  await pick(container, 'jose-card', /Barrel/); await settle();
+  await hold(id('barrel'));
   const button = lastPanel(container).querySelector<HTMLButtonElement>('.skills button[data-primary-action="true"]')!;
   assert.match(button.textContent!, /còn 2 lần/);
   await act(() => button.click());
   assert.deepEqual(sent, [{ type: 'jose_delgado', card: id('barrel') }]);
 });
 
-test('Doc Holyday picks two cards and a target in range', async t => {
-  const { container, sent, settle } = await dodgeBoard(t, [1, 26, 37], { type: 'turn' }, table => { neutralTable(table); table.players[0].character = 'doc_holyday'; });
+for (const firstPerson of [false, true]) test(`BANG ${firstPerson ? '3D' : '2D'} Doc Holyday marks at most two cards and picks a target in range`, async t => {
+  const { container, sent, settle, hold, aim } = await dodgeBoard(t, [1, 26, 37], { type: 'turn' }, table => { neutralTable(table); table.players[0].character = 'doc_holyday'; }, firstPerson);
   await openPanel(container, /Kỹ năng nhân vật/); await settle();
-  for (const label of [/BANG!/, /Missed!/]) await act(() => [...container.querySelectorAll<HTMLInputElement>('.skills input[type="checkbox"]')].find(input => label.test(input.parentElement!.textContent!))!.click());
+  await hold(1);
+  assert.match(container.querySelector('[data-decision-step="cost"]')!.textContent!, /1\/2/);
+  await hold(26);
+  await hold(37);
+  assert.equal(container.querySelectorAll('[data-discard-picked]').length, 2);
+  assert.equal(lastPanel(container).querySelector<HTMLButtonElement>('.skills > button.action')!.disabled, true);
+  await aim(1);
+  await act(async () => lastPanel(container).querySelector<HTMLButtonElement>('.skills button[data-primary-action="true"]')!.click());
   await settle();
-  await pick(container, 'doc-target', /Minh/); await settle();
-  await act(() => lastPanel(container).querySelector<HTMLButtonElement>('.skills button[data-primary-action="true"]')!.click());
   assert.deepEqual(sent, [{ type: 'doc_holyday', cards: [1, 26], target: 1 }]);
 });
 
@@ -827,7 +1133,7 @@ test('Pat Brennan sees both outcomes before confirming: two cards from the deck 
   assert.deepEqual(sent, [{ type: 'choose_draw_source', pending_id: 70, source: { in_play: { player: 2, card: id('barrel') } } }]);
 });
 
-test('Escape closes the green-card and skills panels from the first focus and from a chosen radio, returning focus to the opener', async t => {
+test('Escape closes the green-card and skills panels from the first focus and from a chosen control, returning focus to the opener', async t => {
   const id = await dodgeCity();
   const { container, settle } = await dodgeBoard(t, [id('barrel'), 1], { type: 'turn' }, table => { neutralTable(table); table.players[0].character = 'jose_delgado'; table.players[0].in_play = [id('canteen')]; table.players[0].green_ready = [id('canteen')]; });
   const escape = () => act(() => { (document.activeElement ?? container).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
@@ -838,11 +1144,11 @@ test('Escape closes the green-card and skills panels from the first focus and fr
     assert.ok(overlay(container).classList.contains('quiet-controls'), `${panel}: Escape from the first focus closes it`);
     assert.equal((document.activeElement as HTMLElement | null)?.getAttribute('data-open-panel'), panel, 'Focus returns to the opening button');
     await openPanel(container, label); await settle();
-    const input = container.querySelector<HTMLInputElement>(`input[name="${radio}"]:not(:disabled)`)!;
+    const input = container.querySelector<HTMLElement>(panel === 'green' ? `input[name="${radio}"]:not(:disabled)` : '[data-discard-choice]')!;
     await act(() => { input.click(); input.focus(); }); await settle();
-    assert.equal(document.activeElement?.tagName, 'INPUT');
+    assert.equal(document.activeElement, input);
     await escape(); await settle();
-    assert.ok(overlay(container).classList.contains('quiet-controls'), `${panel}: Escape from a chosen radio closes it`);
+    assert.ok(overlay(container).classList.contains('quiet-controls'), `${panel}: Escape from a chosen control closes it`);
     assert.equal((document.activeElement as HTMLElement | null)?.getAttribute('data-open-panel'), panel);
   }
 });
@@ -853,14 +1159,14 @@ test('clicking a ready green card in your own rack opens the panel with it chose
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 720 });
   t.after(() => { if (width) Object.defineProperty(window, 'innerWidth', width); else Reflect.deleteProperty(window, 'innerWidth'); if (height) Object.defineProperty(window, 'innerHeight', height); else Reflect.deleteProperty(window, 'innerHeight'); });
   const id = await dodgeCity();
-  const { container, sent, settle } = await dodgeBoard(t, [id('barrel'), 1], { type: 'turn' }, table => { neutralTable(table); table.players[0].in_play = [id('knife'), id('canteen')]; table.players[0].green_ready = [id('knife')]; });
+  const { container, sent, settle, aim } = await dodgeBoard(t, [id('barrel'), 1], { type: 'turn' }, table => { neutralTable(table); table.players[0].in_play = [id('knife'), id('canteen')]; table.players[0].green_ready = [id('knife')]; });
   const card = (kind: string) => container.querySelector<HTMLButtonElement>(`.own-equipment [data-card-id="${id(kind)}"]`);
   assert.ok(card('knife'), 'The own rack is drawn on the scene stage');
   assert.equal(card('canteen')!.hasAttribute('aria-pressed'), false, 'A card that is still waiting cannot be chosen');
   await act(() => card('knife')!.click()); await settle();
   assert.equal([...container.querySelectorAll('.decision-overlay')].at(-1)!.classList.contains('quiet-controls'), false, 'The panel is open');
   assert.equal(lastPanel(container).querySelector<HTMLInputElement>('input[name="green-card"]:checked')?.parentElement?.textContent?.includes('Knife'), true);
-  await pick(container, 'green-target', /Minh/); await settle();
+  await aim(1);
   await act(() => lastPanel(container).querySelector<HTMLButtonElement>('.green-cards > button')!.click());
   assert.deepEqual(sent, [{ type: 'activate_green', card: id('knife'), target: 1, selection: null }]);
 });
@@ -896,4 +1202,181 @@ test('Vera copying Elena answers a BANG! with any hand card from the real contro
   const elena = await dodgeBoard(t, [beer], { type: 'attack_response', kind: 'bang', remaining: 1, checks_left: 0 }, table => { table.players[0].character = 'vera_custer'; table.players[0].copied = 'elena_fuente'; });
   await elena.hold(beer); await elena.play();
   assert.deepEqual(elena.sent, [{ type: 'respond', pending_id: 70, card: beer }]);
+});
+
+for (const firstPerson of [false, true]) test(`BANG ${firstPerson ? '3D' : '2D'} Elena can switch from Springfield to Missed! when responding`, async t => {
+  const id = await dodgeCity();
+  const springfield = id('springfield'), missed = 26;
+  const { container, sent, hold, play } = await dodgeBoard(t, [springfield, missed], {
+    type: 'attack_response', kind: 'bang', remaining: 1, checks_left: 0,
+  }, table => {
+    table.turn.player = 1;
+    table.players[0].character = 'elena_fuente';
+  }, firstPerson);
+  const hand = firstPerson ? '.projected-hand-card' : '.own-hand .hand-cards .game-card';
+  const picked = () => [...container.querySelectorAll(`${hand}.is-picked`)].map(card => card.getAttribute('data-card-id'));
+  await hold(springfield);
+  assert.deepEqual(picked(), [String(springfield)]);
+  await hold(missed);
+  await play();
+  assert.deepEqual(sent, [{ type: 'respond', pending_id: 70, card: missed }]);
+  assert.deepEqual(picked(), [String(missed)]);
+  assert.equal(container.querySelector(`${hand}[data-discard-choice]`), null);
+});
+
+for (const kind of ['general_store', 'pick_hand_slot', 'keep_cards'] as const) {
+  test(`BANG 3D ${kind} uses projected choices and sends the original action`, async t => {
+    const { container, root, settle } = await host(t);
+    const game = structuredClone(demoGame);
+    assert.equal(game.view.perspective, 'player');
+    const { table } = game.view.view;
+    table.store_slots = kind === 'general_store' ? 4 : 0;
+    game.view.view.choices = kind === 'keep_cards' ? [5, 33, 60] : [];
+    const decision: DecisionKind = kind === 'pick_hand_slot' ? { type: kind, target: 1, kind: 'panic', count: 4 }
+      : kind === 'keep_cards' ? { type: kind, keep: 2 } : { type: kind };
+    table.waiting = { player: 0, pending_id: 123, kind: decision };
+    const sent: Action[] = [];
+    const render = async () => {
+      await act(async () => root.render(createElement(GameBoard, {
+        game, room: demoRoom, sendAction: action => sent.push(action),
+        firstPersonScene: (_enabled, targets) => createElement('div', { className: 'first-person-targets' }, targets),
+      })));
+      await settle();
+    };
+    await render();
+    const board = container.querySelector('.bang-board')!;
+    const projected = () => [...container.querySelectorAll<HTMLButtonElement>('.projected-choice')];
+    assert.equal(container.querySelector('.decision-pool,.store-pool'), null);
+    assert.equal(projected().length, kind === 'keep_cards' ? 3 : 4);
+    if (kind === 'keep_cards') assert.deepEqual(projected().map(button => Number(button.dataset.cardId)), [5, 33, 60]);
+    else assert.ok(projected().every(button => !button.hasAttribute('data-card-id') && !button.dataset.tip && !button.querySelector('img,.card-face')));
+    const key = (value: string) => act(() => board.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true })));
+    await act(() => projected()[1].click());
+    assert.equal(projected()[1].getAttribute('aria-pressed'), 'true');
+    if (kind === 'keep_cards') await key('1');
+    assert.deepEqual(sent, []);
+    await key('Enter');
+    assert.deepEqual(sent, [kind === 'keep_cards' ? { type: kind, pending_id: 123, cards: [33, 5] } :
+      { type: kind === 'general_store' ? 'choose_store_slot' : 'choose_hand_slot', pending_id: 123, slot: 1 }]);
+    await key('Escape');
+    assert.equal(projected().some(button => button.getAttribute('aria-pressed') === 'true'), false);
+    table.waiting.player = 1;
+    await render();
+    if (kind === 'keep_cards') {
+      assert.equal(projected().length, 0);
+      assert.ok([...container.querySelectorAll('.game-wait')].some(status => /chọn bài để giữ/.test(status.textContent!)));
+    } else assert.ok(projected().length > 0 && projected().every(button => button.disabled && !button.hasAttribute('data-card-id')));
+  });
+}
+
+test('BANG 3D character details use clicks, dismiss outside clicks and preserve target selection', async t => {
+  const { container, root, settle } = await host(t);
+  const game = structuredClone(demoGame);
+  assert.equal(game.view.perspective, 'player');
+  game.view.view.table.turn.player = 0;
+  game.view.view.table.waiting = { player: 0, pending_id: null, kind: { type: 'turn' } };
+  const sent: Action[] = [];
+  await act(async () => root.render(createElement(GameBoard, {
+    game, room: demoRoom, sendAction: action => sent.push(action),
+    firstPersonScene: (_enabled, targets) => createElement('div', { className: 'first-person-targets' }, targets),
+  })));
+  await settle();
+  const board = container.querySelector('.bang-board')!;
+  const standee = container.querySelector<HTMLButtonElement>('.scene-actor[data-player-id="1"]')!;
+  const own = container.querySelector<HTMLButtonElement>('button.own-character-tip')!;
+  const detail = () => container.querySelector('.card-detail');
+  for (const node of [standee, own]) {
+    await act(() => node.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    await settle();
+    assert.equal(document.querySelector('.game-tooltip'), null);
+  }
+  await act(async () => standee.click());
+  assert.ok(detail());
+  await act(() => board.dispatchEvent(new MouseEvent('pointerdown', { button: 2, bubbles: true })));
+  assert.ok(detail());
+  await act(async () => standee.click());
+  await settle();
+  assert.equal(detail(), null);
+  await act(async () => own.click());
+  assert.ok(detail());
+  const endTurn = container.querySelector<HTMLButtonElement>('.game-controls [data-primary-action]:not(:disabled)')!;
+  const click = new MouseEvent('click', { button: 0, cancelable: true, bubbles: true });
+  await act(() => endTurn.dispatchEvent(click));
+  await settle();
+  assert.ok(click.defaultPrevented);
+  assert.equal(detail(), null);
+  assert.deepEqual(sent, []);
+  await act(async () => standee.click());
+  await act(() => board.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await settle();
+  assert.equal(detail(), null);
+  const bang = container.querySelector<HTMLButtonElement>('.projected-hand-card[data-card-id="1"]')!;
+  await act(() => bang.click());
+  await act(async () => standee.click());
+  assert.equal(standee.getAttribute('aria-pressed'), 'true');
+  assert.equal(detail(), null);
+});
+
+for (const [kind, firstPerson] of [['general_store', false], ['general_store', true], ['pick_hand_slot', true], ['keep_cards', false], ['keep_cards', true]] as const) {
+  test(`BANG ${firstPerson ? '3D' : '2D'} ${kind} drag into hand uses the same action`, async t => {
+    const { container, root, settle } = await host(t);
+    const game = structuredClone(demoGame);
+    assert.equal(game.view.perspective, 'player');
+    const view = game.view.view;
+    view.table.store_slots = kind === 'general_store' ? 4 : 0;
+    view.choices = kind === 'keep_cards' ? [5, 33, 60] : [];
+    view.table.waiting = { player: 0, pending_id: 91, kind: kind === 'keep_cards' ? { type: kind, keep: 2 }
+      : kind === 'pick_hand_slot' ? { type: kind, target: 1, kind: 'panic', count: 4 } : { type: kind } };
+    const sent: Action[] = [];
+    await act(async () => root.render(createElement(GameBoard, {
+      game, room: demoRoom, sendAction: action => sent.push(action),
+      firstPersonScene: firstPerson ? (_enabled, targets) => createElement('div', { className: 'first-person-targets' }, targets) : undefined,
+    })));
+    await settle();
+    const tray = container.querySelector<HTMLElement>('[data-receive-hand]')!;
+    tray.getBoundingClientRect = () => new dom.DOMRect(300, 400, 330, 160);
+    const cards = [...container.querySelectorAll<HTMLElement>('[data-receivable]')];
+    const pointer = (target: EventTarget, type: string, x: number, y: number) => act(async () => { target.dispatchEvent(
+      new dom.PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, pointerType: 'mouse', clientX: x, clientY: y }) as unknown as Event,
+    ); });
+    const drop = async (card: HTMLElement, x: number, y: number) => {
+      card.getBoundingClientRect = () => new dom.DOMRect(65, 85, 65, 96);
+      await pointer(card, 'pointerdown', 96, 130);
+      await pointer(window, 'pointermove', x, y);
+      const ghost = document.querySelector<HTMLImageElement>('.receive-drag')!;
+      assert.ok(ghost);
+      if (kind !== 'keep_cards') {
+        assert.equal(card.hasAttribute('data-card-id'), false);
+        assert.match(ghost.getAttribute('src')!, /back/i);
+      }
+      assert.equal(tray.hasAttribute('data-receive-over'), y === 470);
+      await pointer(window, 'pointerup', x, y);
+    };
+    await drop(cards[0], 170, 220);
+    assert.deepEqual(sent, []);
+    await drop(cards[1], 440, 470);
+    if (kind === 'keep_cards') {
+      assert.deepEqual(sent, []);
+      assert.equal(cards[1].getAttribute('aria-pressed'), 'true');
+      await drop(cards[0], 440, 470);
+      assert.deepEqual(sent, [{ type: kind, cards: [33, 5], pending_id: 91 }]);
+    } else assert.deepEqual(sent, [{ type: kind === 'general_store' ? 'choose_store_slot' : 'choose_hand_slot', slot: 1, pending_id: 91 }]);
+  });
+}
+
+test('BANG 3D Sid Ketchum marks at most two cards and heals after confirming', async t => {
+  const { container, sent, hold, settle } = await dodgeBoard(t, [1, 26, 37], { type: 'turn' }, table => {
+    table.players[0].character = 'sid_ketchum';
+    table.players[0].health = 2;
+  }, true);
+  await openPanel(container, /Bỏ 2 lá để hồi máu/); await settle();
+  await hold(1);
+  assert.match(container.querySelector('.decision-progress')!.textContent!, /1\/2/);
+  assert.equal(lastPanel(container).querySelector<HTMLButtonElement>('button[data-primary-action]')!.disabled, true);
+  await hold(26); await hold(1); await hold(37); await hold(1);
+  assert.equal(container.querySelectorAll('[data-discard-picked]').length, 2);
+  assert.match(container.querySelector('.decision-progress')!.textContent!, /Bỏ 2 lá ✓/);
+  await act(async () => lastPanel(container).querySelector<HTMLButtonElement>('button[data-primary-action]')!.click());
+  await settle();
+  assert.deepEqual(sent, [{ type: 'sid_heal', pending_id: null, discard: [26, 37] }]);
 });

@@ -205,6 +205,7 @@ impl GameSession for Session {
             seq: entry.seq,
             seats: self.seats.clone(),
             view: GameView::Werewolf(view),
+            clock_ms: None,
         }
     }
 
@@ -228,12 +229,14 @@ impl GameSession for Session {
                     v: PROTOCOL_VERSION,
                     seq: 0,
                     update,
+                    clock_ms: None,
                 }
             } else {
                 ServerMessage::GameUpdate {
                     v: PROTOCOL_VERSION,
                     seq: 0,
                     update,
+                    clock_ms: None,
                 }
             });
         }
@@ -250,12 +253,14 @@ impl GameSession for Session {
                 v: PROTOCOL_VERSION,
                 seq: entry.seq,
                 update,
+                clock_ms: None,
             }
         } else {
             ServerMessage::GameUpdate {
                 v: PROTOCOL_VERSION,
                 seq: entry.seq,
                 update,
+                clock_ms: None,
             }
         })
     }
@@ -266,7 +271,9 @@ impl GameSession for Session {
         }
         let action = match action {
             GameAction::Werewolf(action) => action,
-            GameAction::Bang(_) | GameAction::Uno(_) => return Err(ErrorCode::IllegalAction),
+            GameAction::Bang(_) | GameAction::Uno(_) | GameAction::Cats(_) => {
+                return Err(ErrorCode::IllegalAction);
+            }
         };
         let player = self.player(member).ok_or(ErrorCode::IllegalAction)?;
         self.step(player, action, now)

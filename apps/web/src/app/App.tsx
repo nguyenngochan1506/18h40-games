@@ -4,11 +4,12 @@ import { AnimatePresence, LazyMotion, domAnimation } from 'motion/react';
 import { SaloonBackdrop, SceneTransition } from '../shared/SaloonScene';
 import '../shared/saloon.css';
 import { PROTOCOL_VERSION } from '../generated/protocol';
-import type { ClientMessage, RoomView, ServerMessage } from '../generated/protocol';
+import type { ClientMessage, GameTablePresence, RoomView, ServerMessage } from '../generated/protocol';
 import Room from '../features/rooms/Room';
 import VoiceControls from '../features/rooms/VoiceControls';
 import { createVoice } from '../features/rooms/voice';
 import { consumeFrames, initialGameState, inputLocked, receiveGameState } from '../shared/gameSync';
+import { createTablePresence } from '../shared/tablePresence';
 import type { GameSyncState } from '../shared/gameSync';
 import { errorMessages } from '../shared/lib/errors';
 import { connectSocket } from '../shared/lib/socket';
@@ -33,6 +34,7 @@ export default function App() {
   const socket = useRef<WebSocket | null>(null);
   const membership = useRef<WebSocket | null>(null);
   const [voice] = useState(createVoice);
+  const [tablePresence] = useState(createTablePresence);
   const [room, setRoom] = useState<RoomView | null>(null);
   const roomRef = useRef<RoomView | null>(null);
   const entry = useRef<{ type: 'create_room' | 'join_room' | 'rejoin_room'; code?: string; invite: boolean; path: string; cancelled?: boolean } | null>(null);
@@ -59,6 +61,7 @@ export default function App() {
     voice.detach(connection, mayResume);
     requests.cancel(connection);
     membership.current = null;
+    tablePresence.clear();
     switching.current = null; entry.current = null;
     leaving.current = false;
     setPending(false);
@@ -86,7 +89,25 @@ export default function App() {
   }
   function setGameSync(next: GameSyncState) { gameRef.current = next; setGameState(next); }
   const consumeGameFrames = useCallback((through: number) => setGameSync(consumeFrames(gameRef.current, through)), []);
-  function updateRoom(next: RoomView | null) { roomRef.current = next; setRoom(next); if (next) void loadGame(next.game).catch(() => undefined); }
+  function updateRoom(next: RoomView | null) {
+    roomRef.current = next; setRoom(next);
+    if (next?.phase === 'playing') {
+      const online = new Set(next.members.filter(member => member.online).map(member => member.id));
+      tablePresence.retain(new Set(gameRef.current.game?.seats.filter(seat => online.has(seat.member_id)).map(seat => seat.player_id)));
+    } else tablePresence.clear();
+    if (next) void loadGame(next.game).catch(() => undefined);
+  }
+  const publishTablePresence = useCallback((presence: GameTablePresence, generation: number) => {
+    const connection = socket.current;
+    const sync = gameRef.current;
+    const current = roomRef.current;
+    if (connection?.readyState !== WebSocket.OPEN || membership.current !== connection || leaving.current
+      || generation !== sync.generation || sync.desynced || current?.phase !== 'playing' || current.game !== presence.game) return false;
+    try {
+      connection.send(JSON.stringify({ v: PROTOCOL_VERSION, type: 'table_presence', presence } satisfies ClientMessage));
+      return true;
+    } catch { return false; }
+  }, []);
   function forgetSession() {
     if (socket.current) voice.detach(socket.current, false);
     session.current = null;
@@ -156,6 +177,15 @@ export default function App() {
             return;
           }
           if (message.v !== PROTOCOL_VERSION) throw new Error('Unsupported protocol version');
+          if (message.type === 'table_presence') {
+            const current = roomRef.current;
+            const seat = gameRef.current.game?.seats.find(seat => seat.player_id === message.player);
+            if (membership.current === connection && current?.phase === 'playing' && message.presence?.game === current.game
+              && seat && current.members.some(member => member.id === seat.member_id && member.online)) {
+              tablePresence.set(message.player, message.presence);
+            }
+            return;
+          }
           // Only a user-initiated entry switches the saved membership; opening an invite never does.
           if (switching.current === 'restore' && (message.type === 'joined' || message.type === 'error')) {
             if (message.type === 'error' && ['invalid_token', 'room_not_found'].includes(message.code)) forgetSession();
@@ -186,6 +216,7 @@ export default function App() {
           if (tag && expected && tag !== expected) throw new Error('Mismatched game tag');
           const before = gameRef.current;
           const next = receiveGameState(before, message);
+          if (next.generation !== before.generation || message.type === 'game_over' || message.type === 'left') tablePresence.clear();
           setGameSync(next);
           if (requests.finish(connection, message)) { setPending(false); setRequestVersion(value => value + 1); }
           if (next.desynced && !before.desynced) {
@@ -324,7 +355,7 @@ export default function App() {
       {gameState.desynced && <p className="connection-alert mt-5 border-l-2 border-amber-700 pl-3 text-sm text-amber-900" role="alert">Bàn chơi đang mất đồng bộ. Đang kết nối lại để lấy trạng thái mới; tạm khóa thao tác.</p>}
       {error && <p className="connection-alert mt-5 border-l-2 border-red-700 pl-3 text-sm text-red-800" role="alert">{error}</p>}
       <Suspense fallback={null}><div className="app-scenes"><AnimatePresence initial={false}><SceneTransition key={sceneKey}>
-      {room ? <Room room={room} voice={voice} roomTools={<VoiceControls voice={voice} members={room.members} blocked={leaving.current || blocker.state === 'blocked'} />} sync={gameState} consume={consumeGameFrames} fxEnabled={status === 'Đã kết nối' && !restoring && !gameState.desynced} disabled={disabled} pending={pending} requestVersion={requestVersion} actionError={error} actionErrorCode={errorCode} send={send} /> : restoring ? <section className="saloon-restoring"><SaloonBackdrop /><div className="saloon-poster"><h2 data-scene-title tabIndex={-1}>Đang vào lại phòng</h2><p role="status">Đang khôi phục phiên. Bạn sẽ trở về đúng chỗ khi kết nối thành công.</p></div></section> : <Lobby disabled={disabled} send={send} inviteCode={code === undefined ? null : route.code} previousRoom={session.current?.roomCode} returnToRoom={() => { const saved = session.current; if (saved) void navigate(roomPath(saved.roomCode)); }} dismissInvite={() => void navigate('/')} />}
+      {room ? <Room room={room} voice={voice} tablePresence={tablePresence} publishTablePresence={publishTablePresence} roomTools={<VoiceControls voice={voice} members={room.members} blocked={leaving.current || blocker.state === 'blocked'} />} sync={gameState} consume={consumeGameFrames} fxEnabled={status === 'Đã kết nối' && !restoring && !gameState.desynced} disabled={disabled} pending={pending} requestVersion={requestVersion} actionError={error} actionErrorCode={errorCode} send={send} /> : restoring ? <section className="saloon-restoring"><SaloonBackdrop /><div className="saloon-poster"><h2 data-scene-title tabIndex={-1}>Đang vào lại phòng</h2><p role="status">Đang khôi phục phiên. Bạn sẽ trở về đúng chỗ khi kết nối thành công.</p></div></section> : <Lobby disabled={disabled} send={send} inviteCode={code === undefined ? null : route.code} previousRoom={session.current?.roomCode} returnToRoom={() => { const saved = session.current; if (saved) void navigate(roomPath(saved.roomCode)); }} dismissInvite={() => void navigate('/')} />}
       </SceneTransition></AnimatePresence></div></Suspense>
     </main>
     <Outlet />

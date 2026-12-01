@@ -1,35 +1,34 @@
-.game-bang .saloon-waiting.with-settings { grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 48px 16px 24px; }
-@media (min-width: 1360px) and (height > 560px) {
- .game-bang .with-settings .waiting-actions { bottom: 12px; left: 16px; }
+@media (min-width: 1000px) and (height > 560px) {
+ .game-bang .with-settings .waiting-actions { bottom: 0; left: 16px; }
 }
-.game-bang .room-settings { width: 100%; padding: 20px; align-self: center; }
+.game-bang .room-settings { width: 100%; padding: 14px; }
+.game-bang .waiting-settings .room-settings { outline: none; box-shadow: none; border-radius: 4px; }
+.game-bang .waiting-settings .room-settings::before { content: none; }
 .game-bang .room-settings fieldset { min-width: 0; border: 0; padding: 0; margin: 0 0 16px; }
-.game-bang .room-settings legend { margin-bottom: 8px; font: 700 22px/1.2 Georgia, serif; }
+.game-bang .room-settings legend { margin-bottom: 8px; font: 700 18px/1.2 Georgia, serif; }
 .game-bang .room-mode-options { display: grid; gap: 8px; }
 .game-bang .room-mode-options label { display: flex; gap: 10px; align-items: flex-start; padding: 8px; margin: 0; border: 1px solid #9b733d; cursor: pointer; }
-.game-bang .room-mode-options label.is-selected { background: #fff1ca88; border-color: #63391d; }
+.game-bang .room-mode-options label.is-selected { background: #f3d491; border-color: #63391d; box-shadow: inset 0 0 0 1px #63391d; }
 .game-bang .room-mode-options input { margin-top: 4px; accent-color: #63391d; }
 .game-bang .room-mode-options strong, .game-bang .room-mode-options small { display: block; }
 .game-bang .room-mode-options small { margin-top: 2px; font: 12px/1.4 system-ui, sans-serif; }
+.game-bang .action-limit-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.game-bang .action-limit-options label { align-items: center; gap: 5px; padding: 6px; min-height: 44px; font: 13px/1.3 system-ui, sans-serif; }
+.game-bang .action-limit-options input { margin: 0; }
 .game-bang .fixed-sheriff, .game-bang .room-role { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font: 13px/1.4 system-ui, sans-serif; }
 .game-bang .room-role label { margin: 0; }
 .game-bang .role-stepper { display: flex; align-items: center; gap: 4px; }
-.game-bang .role-stepper input { width: 44px; height: 36px; border: 1px solid #886536; background: #fff1ca88; color: #352314; text-align: center; font: 16px/1.3 system-ui, sans-serif; appearance: textfield; }
+.game-bang .role-stepper input { width: 44px; height: 44px; border: 1px solid #886536; background: #fff1ca88; color: #352314; text-align: center; font: 16px/1.3 system-ui, sans-serif; appearance: textfield; }
 .game-bang .role-stepper input::-webkit-inner-spin-button { appearance: none; }
-.game-bang .role-stepper button { width: 36px; height: 36px; border: 1px solid #886536; background: #5b3a20; color: #ffe1a5; font-size: 20px; cursor: pointer; }
+.game-bang .role-stepper button { width: 44px; height: 44px; border: 1px solid #886536; background: #5b3a20; color: #ffe1a5; font-size: 20px; cursor: pointer; }
 .game-bang .role-stepper button:disabled { opacity: .45; cursor: default; }
 .game-bang .room-settings :is(input, button):focus-visible { outline: 3px solid #63391d; outline-offset: 3px; box-shadow: 0 0 0 5px #fff0bf; }
 .game-bang .role-total, .game-bang .settings-hint, .game-bang .settings-error { font: 12px/1.5 system-ui, sans-serif; margin: 8px 0; }
-.game-bang .settings-reset { color: #573317; text-decoration: underline; padding: 4px 0; font-size: 13px; cursor: pointer; }
+.game-bang .room-settings button.settings-reset { min-height: 44px; color: #573317; text-decoration: underline; padding: 4px 0; font-size: 13px; cursor: pointer; }
 .game-bang .settings-error { color: #732b1c; font-weight: 600; }
 .game-bang .room-settings > .western-button { width: 100%; }
-@media (width < 1360px), (max-height: 560px) {
- .game-bang .saloon-waiting.with-settings { grid-template-columns: minmax(0, 1fr); }
- .game-bang .room-settings { max-width: 680px; justify-self: center; }
-}
-@media (width < 1000px), (max-height: 560px) {
- .game-bang .saloon-waiting.with-settings { padding: 44px 0 20px; display: grid; }
- .game-bang .room-settings { width: calc(100% - 40px); }
- .game-bang .role-stepper button, .game-bang .role-stepper input { height: 44px; }
- .game-bang .role-stepper button { width: 44px; }
-}
+/* Read-only for guests: show the chosen values, not greyed-out native controls. */
+.game-bang .room-settings fieldset:disabled label { cursor: default; }
+.game-bang .room-settings fieldset:disabled .room-mode-options input, .game-bang .room-settings fieldset:disabled .role-stepper button, .game-bang .room-settings fieldset:disabled .settings-reset { display: none; }
+.game-bang .room-settings fieldset:disabled .room-mode-options label:not(.is-selected) { opacity: .6; }
+.game-bang .room-settings fieldset:disabled .role-stepper input { border-color: transparent; background: none; font-weight: 700; opacity: 1; -webkit-text-fill-color: #352314; }

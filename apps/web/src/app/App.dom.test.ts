@@ -127,7 +127,94 @@ test('creating pushes a room URL and leaving replaces it with the lobby', async 
   assert.equal(document.title, '18h40 — Phòng chơi cùng hội'); assert.equal(TestSocket.instances.length, 1);
 });
 
+test('BANG action limit draft follows room_state and omits the unlimited setting', async t => {
+  const fx = await mount(t, '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  const { room } = session;
+  if (room.settings.game !== 'bang') throw Error('BANG room required');
+  const limited = { ...room, settings: { game: 'bang' as const, payload: { ...room.settings.payload, action_limit_secs: 30 } } };
+  await fx.receive(session);
+
+  const radio = 'input[name="action-limit"]';
+  const apply = '.room-settings button[type="submit"]';
+  const checkedLimit = () => fx.container.querySelector<HTMLInputElement>(`${radio}:checked`)?.value;
+  const hasDraft = () => fx.container.querySelector('.room-settings')?.textContent?.includes('Thay đổi chưa áp dụng.');
+  const radios = [...fx.container.querySelectorAll<HTMLInputElement>(radio)];
+  assert.deepEqual(radios.map(input => input.labels?.[0]?.textContent), ['Không giới hạn', '15 giây', '30 giây', '45 giây', '60 giây', '90 giây']);
+  assert.equal(checkedLimit(), 'unlimited');
+  assert.equal(hasDraft(), false);
+
+  await fx.click(`${radio}[value="30"]`);
+  assert.equal(checkedLimit(), '30');
+  assert.equal(hasDraft(), true);
+  assert.equal(fx.connection.commands().length, 1);
+  await fx.click(apply);
+  assert.deepEqual(fx.connection.commands().at(-1), { v: PROTOCOL_VERSION, type: 'update_settings', settings: limited.settings });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: limited });
+  assert.equal(checkedLimit(), '30');
+  assert.equal(hasDraft(), false);
+
+  await fx.click(`${radio}[value="unlimited"]`);
+  assert.equal(hasDraft(), true);
+  await fx.click(apply);
+  assert.deepEqual(fx.connection.commands().at(-1), { v: PROTOCOL_VERSION, type: 'update_settings', settings: room.settings });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room });
+  assert.equal(checkedLimit(), 'unlimited');
+  assert.equal(hasDraft(), false);
+
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: { ...limited, you: '2' } }, false);
+  assert.equal(fx.container.querySelector<HTMLInputElement>(`fieldset:disabled ${radio}:checked`)?.value, '30');
+  assert.equal(fx.container.querySelector(apply), null);
+});
+
+test('the waiting host can apply first-person mode and guests see it read-only', async t => {
+  const fx = await mount(t, '/r/ABCDE', saved);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  const { room } = session;
+  assert.equal(room.settings.game, 'bang');
+  const enabled = { ...room, settings: { game: 'bang' as const, payload: { ...room.settings.payload, first_person: true } } };
+  await fx.receive(session);
+
+  const selector = 'input[name="first-person"]';
+  const apply = '.room-settings button[type="submit"]';
+  const checkbox = () => fx.container.querySelector<HTMLInputElement>(selector)!;
+  assert.equal(checkbox().labels?.[0]?.querySelector('strong')?.textContent, 'Góc nhìn thứ nhất (Thử nghiệm)');
+  assert.equal(checkbox().checked, false);
+  await fx.click(selector);
+  assert.equal(checkbox().checked, true);
+  assert.equal(fx.connection.commands().length, 1);
+  await fx.click(apply);
+  assert.deepEqual(fx.connection.commands().at(-1), { v: PROTOCOL_VERSION, type: 'update_settings', settings: enabled.settings });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: enabled });
+
+  await fx.click(selector);
+  await fx.click(apply);
+  assert.deepEqual(fx.connection.commands().at(-1), { v: PROTOCOL_VERSION, type: 'update_settings', settings: room.settings });
+  await fx.receive({ v: PROTOCOL_VERSION, type: 'room_state', room: { ...enabled, you: '2' } });
+  assert.equal(checkbox().checked, true);
+  assert.ok(checkbox().closest('fieldset')?.disabled);
+  assert.equal(fx.container.querySelector(apply), null);
+});
+
+test('a room using first-person mode falls back to the 2D board without WebGL 2', async t => {
+  const fx = await mount(t, '/r/ABCDE', saved);
+  t.mock.method(dom.HTMLCanvasElement.prototype, 'getContext', () => null);
+  const session = joined();
+  assert.equal(session.type, 'joined');
+  assert.equal(session.room.settings.game, 'bang');
+  const room = { ...session.room, phase: 'playing' as const,
+    settings: { game: 'bang' as const, payload: { ...session.room.settings.payload, first_person: true } } };
+  await fx.receive({ ...session, room, game: { ...demoGame, view: { game: 'bang', payload: demoGame.view } } });
+  for (let turn = 0; !fx.container.querySelector('.board-render-notice') && turn < 10; turn++) await fx.tick();
+  assert.equal(fx.container.querySelector('.board-render-notice')?.textContent, 'Máy bạn không hỗ trợ 3D, đang dùng giao diện 2D');
+  assert.ok(fx.container.querySelector('.cinematic .own-hand button[data-card-id]'));
+  assert.equal(fx.container.querySelector('.first-person-board'), null);
+});
+
 test('only a waiting host can request a new game and the room follows the server snapshot', async t => {
+  const { registry } = await vite.ssrLoadModule('/src/games/registry.ts');
   const fx = await mount(t, '/r/ABCDE', saved);
   const session = joined();
   assert.equal(session.type, 'joined');
@@ -135,9 +222,8 @@ test('only a waiting host can request a new game and the room follows the server
   const picker = '.waiting-game-switch';
   const initialSelect = fx.container.querySelector<HTMLSelectElement>(`${picker} select`);
   assert.ok(initialSelect);
-  assert.deepEqual([...initialSelect.options].map(option => option.value), ['', 'werewolf']);
+  assert.deepEqual([...initialSelect.options].map(option => option.value), ['', 'werewolf', 'cats']);
 
-  const { registry } = await vite.ssrLoadModule('/src/games/registry.ts');
   registry.uno.enabled = true;
   t.after(() => { registry.uno.enabled = false; });
   t.mock.method(registry.uno, 'load', async () => ({
@@ -156,7 +242,7 @@ test('only a waiting host can request a new game and the room follows the server
   const select = fx.container.querySelector<HTMLSelectElement>(`${picker} select`)!;
   const button = fx.container.querySelector<HTMLButtonElement>(`${picker} button`)!;
   assert.equal(button.disabled, true);
-  assert.deepEqual([...select.options].map(option => option.value), ['', 'uno', 'werewolf']);
+  assert.deepEqual([...select.options].map(option => option.value), ['', 'uno', 'werewolf', 'cats']);
   await act(() => { select.value = 'uno'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   assert.equal(button.disabled, false);
   await fx.click(`${picker} button`);

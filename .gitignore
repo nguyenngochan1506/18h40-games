@@ -2,3 +2,13 @@ target/
 node_modules/
 dist/
 specs/games/*/research/
+
+# Công cụ cục bộ
+.agents/skills/gitnexus-*/
+.claude/skills/gitnexus-*/
+.playwright-mcp/
+AGENTS.md
+CLAUDE.md
+
+# Personal photos on the 3D saloon walls; kept out of the public repo.
+assets/bang/photos/

@@ -30,3 +30,4 @@
  .game-bang .store-face { transition: none; }
  .game-bang .store-slot:is(:hover,:focus-visible,.is-picked):not(:disabled) .store-face { transform: translateY(var(--choice-curve)) rotate(var(--choice-angle)); }
 }
+.game-bang .table-center.has-store.is-seat-pool { width: min(340px, calc(100% - 24px)); }

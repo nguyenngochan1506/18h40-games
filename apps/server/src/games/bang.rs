@@ -1,12 +1,13 @@
 use super::{GameModule, GameSession};
 use ::bang::{Action, Decision, Event, GameConfig, GameState, PlayerId, RoleCounts};
 use protocol::{
-    ErrorCode, GameAction, GameDelta, GameSeat, GameSettings, GameView, PROTOCOL_VERSION,
-    ServerMessage,
+    ErrorCode, GameAction, GameDelta, GameSeat, GameSettings, GameTablePresence, GameView,
+    PROTOCOL_VERSION, ServerMessage,
     bang::{BangEvents, BangView},
 };
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
+use std::time::Duration;
 use tokio::time::Instant;
 
 pub(super) struct Module;
@@ -35,6 +36,7 @@ impl GameModule for Module {
         let max = settings.max_players();
         if !settings.expansions_valid()
             || players > max
+            || !settings.action_limit_valid()
             || !settings.roles.valid_within(players.max(4), max)
             || (players < 4 && settings.roles != RoleCounts::standard(4))
         {
@@ -47,6 +49,14 @@ impl GameModule for Module {
         if let GameSettings::Bang(settings) = settings {
             settings.roles = RoleCounts::standard(players);
         }
+    }
+
+    fn accepts_table_presence(&self, settings: &GameSettings, presence: GameTablePresence) -> bool {
+        matches!(settings, GameSettings::Bang(settings) if settings.first_person)
+            && matches!(presence, GameTablePresence::Bang(look) if look.is_none_or(|look|
+                (-100..=100).contains(&look.yaw) && look.yaw % 5 == 0
+                    && (-85..=5).contains(&look.pitch) && look.pitch % 5 == 0
+                    && (-22..=22).contains(&look.dx) && (-65..=0).contains(&look.dz)))
     }
 
     fn start(
@@ -71,6 +81,9 @@ struct Session {
     rng: ChaCha8Rng,
     decision: Option<Decision>,
     waiting_since: Instant,
+    /// Restarts after every successful step; `limit` is the room's per-action allowance.
+    clock_since: Instant,
+    limit: Option<Duration>,
     events: Vec<Event>,
 }
 
@@ -88,6 +101,9 @@ impl Session {
             getrandom::fill(&mut seed).map_err(|_| ErrorCode::ServerBusy)?;
             ChaCha8Rng::from_seed(seed)
         };
+        let limit = settings
+            .action_limit_secs
+            .map(|secs| Duration::from_secs(secs.into()));
         let (state, events) = ::bang::setup(seats.len(), settings, &mut rng)
             .map_err(|_| ErrorCode::InvalidSettings)?;
         let decision = state.decision();
@@ -98,6 +114,8 @@ impl Session {
             rng,
             decision,
             waiting_since: now,
+            clock_since: now,
+            limit,
             events,
         })
     }
@@ -130,6 +148,7 @@ impl Session {
             .map_err(|_| ErrorCode::IllegalAction)?;
         self.events = events;
         self.seq += 1;
+        self.clock_since = now;
         let decision = self.state.decision();
         if decision != self.decision {
             self.waiting_since = now;
@@ -152,6 +171,10 @@ impl GameSession for Session {
         self.waiting_since
     }
 
+    fn action_deadline(&self) -> Option<Instant> {
+        self.limit.map(|limit| self.clock_since + limit)
+    }
+
     fn is_over(&self) -> bool {
         self.state.winner.is_some()
     }
@@ -165,17 +188,20 @@ impl GameSession for Session {
             events: BangEvents::for_recipient(&self.events, self.recipient(member)),
             view: self.bang_view(member),
         };
+        let clock_ms = self.clock_ms();
         Some(if self.is_over() {
             ServerMessage::GameOver {
                 v: PROTOCOL_VERSION,
                 seq: self.seq,
                 update,
+                clock_ms,
             }
         } else {
             ServerMessage::GameUpdate {
                 v: PROTOCOL_VERSION,
                 seq: self.seq,
                 update,
+                clock_ms,
             }
         })
     }
@@ -186,7 +212,9 @@ impl GameSession for Session {
         }
         let action = match action {
             GameAction::Bang(action) => action,
-            GameAction::Uno(_) | GameAction::Werewolf(_) => return Err(ErrorCode::IllegalAction),
+            GameAction::Cats(_) | GameAction::Uno(_) | GameAction::Werewolf(_) => {
+                return Err(ErrorCode::IllegalAction);
+            }
         };
         let player = self.player(member).ok_or(ErrorCode::IllegalAction)?;
         self.step(player, action, now)

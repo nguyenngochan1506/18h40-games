@@ -1,10 +1,11 @@
 pub mod bang;
+pub mod cats;
 pub mod werewolf;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -12,6 +13,7 @@ pub enum GameKind {
     Bang,
     Uno,
     Werewolf,
+    Cats,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -20,6 +22,7 @@ pub enum GameSettings {
     Bang(::bang::GameConfig),
     Uno(uno::Settings),
     Werewolf(::werewolf::Settings),
+    Cats(::cats::Settings),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -28,6 +31,21 @@ pub enum GameAction {
     Bang(::bang::Action),
     Uno(uno::Action),
     Werewolf(::werewolf::Action),
+    Cats(::cats::Action),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "game", content = "payload", rename_all = "snake_case")]
+pub enum GameTablePresence {
+    Bang(Option<bang::BangCameraLook>),
+}
+
+impl GameTablePresence {
+    pub fn reset(self) -> Self {
+        match self {
+            Self::Bang(_) => Self::Bang(None),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -37,6 +55,7 @@ pub enum GameView {
     Bang(bang::BangView),
     Uno(uno::View),
     Werewolf(werewolf::WerewolfView),
+    Cats(cats::CatsView),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -56,6 +75,10 @@ pub enum GameDelta {
         events: werewolf::WerewolfEvents,
         view: werewolf::WerewolfView,
     },
+    Cats {
+        events: cats::CatsEvents,
+        view: cats::CatsView,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -72,6 +95,10 @@ pub enum ClientMessage {
     VoiceLeave {
         v: u32,
         nonce: u32,
+    },
+    TablePresence {
+        v: u32,
+        presence: GameTablePresence,
     },
     CreateRoom {
         v: u32,
@@ -112,6 +139,10 @@ pub enum ClientMessage {
     HostSkip {
         v: u32,
     },
+    TransferHost {
+        v: u32,
+        member: String,
+    },
     EndGame {
         v: u32,
     },
@@ -119,22 +150,37 @@ pub enum ClientMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum ServerMessage {
+    TablePresence {
+        v: u32,
+        player: usize,
+        presence: GameTablePresence,
+    },
     GameStarted {
         v: u32,
         seq: u32,
         seats: Vec<GameSeat>,
         view: GameView,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        clock_ms: Option<u32>,
     },
     GameUpdate {
         v: u32,
         seq: u32,
         update: GameDelta,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        clock_ms: Option<u32>,
     },
     GameOver {
         v: u32,
         seq: u32,
         update: GameDelta,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        clock_ms: Option<u32>,
     },
     Joined {
         v: u32,
@@ -220,6 +266,10 @@ pub struct GameSnapshot {
     pub seq: u32,
     pub seats: Vec<GameSeat>,
     pub view: GameView,
+    /// Time remaining on the action clock when sent, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub clock_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -282,6 +332,7 @@ pub enum Role {
 mod tests {
     use super::*;
     use crate::bang::{BangEvents, BangView};
+    use crate::cats::CatsView;
     use serde_json::{Value, json};
 
     #[test]
@@ -294,6 +345,8 @@ mod tests {
             json!({"v":PROTOCOL_VERSION,"type":"take_seat"}),
             json!({"v":PROTOCOL_VERSION,"type":"voice_token","nonce":1}),
             json!({"v":PROTOCOL_VERSION,"type":"voice_leave","nonce":2}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","presence":{"game":"bang","payload":{"yaw":40,"pitch":-35,"dx":4,"dz":-27}}}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","presence":{"game":"bang","payload":null}}),
             json!({"v":PROTOCOL_VERSION,"type":"change_game","game":"uno"}),
             json!({"v":PROTOCOL_VERSION,"type":"start_game"}),
             json!({"v":PROTOCOL_VERSION,"type":"end_game"}),
@@ -315,6 +368,8 @@ mod tests {
             json!({"v":PROTOCOL_VERSION,"type":"joined","room_code":"ABCDE","token":"secret","room":room,"game":null,"voice_enabled":false}),
             json!({"v":PROTOCOL_VERSION,"type":"room_state","room":room}),
             json!({"v":PROTOCOL_VERSION,"type":"left"}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":{"yaw":40,"pitch":-35,"dx":4,"dz":-27}}}),
+            json!({"v":PROTOCOL_VERSION,"type":"table_presence","player":1,"presence":{"game":"bang","payload":null}}),
         ] {
             let message: ServerMessage = serde_json::from_value(value.clone()).unwrap();
             assert_eq!(serde_json::to_value(message).unwrap(), value);
@@ -509,6 +564,7 @@ mod tests {
                 seq: 0,
                 seats: seats.clone(),
                 view: GameView::Bang(player.clone()),
+                clock_ms: Some(30_000),
             },
             ServerMessage::GameUpdate {
                 v: PROTOCOL_VERSION,
@@ -517,6 +573,7 @@ mod tests {
                     events: hidden.clone(),
                     view: public.clone(),
                 },
+                clock_ms: Some(30_000),
             },
             ServerMessage::GameOver {
                 v: PROTOCOL_VERSION,
@@ -525,9 +582,11 @@ mod tests {
                     events: hidden,
                     view: public,
                 },
+                clock_ms: Some(30_000),
             },
         ] {
             let value = serde_json::to_value(&message).unwrap();
+            assert_eq!(value["clock_ms"], 30_000);
             assert_eq!(
                 serde_json::from_value::<ServerMessage>(value.clone()).unwrap(),
                 message
@@ -535,6 +594,12 @@ mod tests {
             for field in value.as_object().unwrap().keys() {
                 let mut missing = value.clone();
                 missing.as_object_mut().unwrap().remove(field);
+                if field == "clock_ms" {
+                    let without_clock =
+                        serde_json::from_value::<ServerMessage>(missing.clone()).unwrap();
+                    assert_eq!(serde_json::to_value(without_clock).unwrap(), missing);
+                    continue;
+                }
                 assert!(
                     serde_json::from_value::<ServerMessage>(missing).is_err(),
                     "Missing {field} must fail"
@@ -544,6 +609,10 @@ mod tests {
         for message in [
             ClientMessage::HostSkip {
                 v: PROTOCOL_VERSION,
+            },
+            ClientMessage::TransferHost {
+                v: PROTOCOL_VERSION,
+                member: "2".into(),
             },
             ClientMessage::GameAction {
                 v: PROTOCOL_VERSION,
@@ -559,7 +628,27 @@ mod tests {
             missing.as_object_mut().unwrap().remove("v");
             assert!(serde_json::from_value::<ClientMessage>(missing).is_err());
         }
-        let joined = ServerMessage::Joined { v: PROTOCOL_VERSION, room_code: "ABCDE".into(), token: "secret".into(), game: Some(GameSnapshot { seq: 2, seats, view: GameView::Bang(player) }), voice_enabled: false, room: serde_json::from_value(json!({"code":"ABCDE","game":"bang","settings":GameSettings::Bang(::bang::GameConfig::default()),"phase":"playing","host":"1","you":"1","min_players":4,"max_players":7,"members":[]})).unwrap() };
+        let joined = ServerMessage::Joined {
+            v: PROTOCOL_VERSION,
+            room_code: "ABCDE".into(),
+            token: "secret".into(),
+            game: Some(GameSnapshot {
+                seq: 2,
+                seats,
+                view: GameView::Bang(player),
+                clock_ms: Some(12_345),
+            }),
+            voice_enabled: false,
+            room: serde_json::from_value(json!({"code":"ABCDE","game":"bang","settings":GameSettings::Bang(::bang::GameConfig::default()),"phase":"playing","host":"1","you":"1","min_players":4,"max_players":7,"members":[]})).unwrap(),
+        };
+        let mut without_clock = serde_json::to_value(&joined).unwrap();
+        assert_eq!(without_clock["game"]["clock_ms"], 12_345);
+        without_clock["game"]
+            .as_object_mut()
+            .unwrap()
+            .remove("clock_ms");
+        let decoded = serde_json::from_value::<ServerMessage>(without_clock.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), without_clock);
         for field in ["seq", "seats", "view"] {
             let mut value = serde_json::to_value(&joined).unwrap();
             value["game"].as_object_mut().unwrap().remove(field);
@@ -578,6 +667,23 @@ mod tests {
                 .unwrap(),
             joined
         );
+    }
+
+    #[test]
+    fn bang_first_person_defaults_off_and_only_accepts_booleans() {
+        let mut settings = json!({"game":"bang","payload":{
+            "mode":"classic","roles":{"deputy":0,"outlaw":2,"renegade":1},"expansions":[]
+        }});
+        let old: GameSettings = serde_json::from_value(settings.clone()).unwrap();
+        assert_eq!(old, GameSettings::Bang(::bang::GameConfig::default()));
+        assert_eq!(serde_json::to_value(old).unwrap(), settings);
+        settings["payload"]["first_person"] = json!(true);
+        let enabled = serde_json::from_value::<GameSettings>(settings.clone()).unwrap();
+        assert_eq!(serde_json::to_value(enabled).unwrap(), settings);
+        for invalid in [json!("true"), json!(1), Value::Null] {
+            settings["payload"]["first_person"] = invalid;
+            assert!(serde_json::from_value::<GameSettings>(settings.clone()).is_err());
+        }
     }
 
     #[test]
@@ -606,7 +712,7 @@ mod tests {
     }
     #[test]
     fn all_game_envelopes_round_trip_and_require_their_tagged_payloads() {
-        for game in ["bang", "uno", "werewolf"] {
+        for game in ["bang", "uno", "werewolf", "cats"] {
             let create =
                 json!({"v":PROTOCOL_VERSION,"type":"create_room","game":game,"nickname":"Host"});
             let decoded: ClientMessage = serde_json::from_value(create.clone()).unwrap();
@@ -616,6 +722,7 @@ mod tests {
             ("bang", json!(::bang::GameConfig::default())),
             ("uno", json!({})),
             ("werewolf", json!(::werewolf::Settings::default())),
+            ("cats", json!(::cats::Settings::default())),
         ] {
             let value = json!({"game":game,"payload":payload});
             let settings: GameSettings = serde_json::from_value(value.clone()).unwrap();
@@ -645,19 +752,56 @@ mod tests {
         let ww_update = json!({"game":"werewolf","events":ww_events,"view":ww_spec});
         let decoded: GameDelta = serde_json::from_value(ww_update.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), ww_update);
+
+        let cats_view = CatsView::Spectator(::cats::SpectatorView {
+            settings: ::cats::Settings::default(),
+            players: vec![],
+            turn: ::cats::TurnState {
+                player: ::cats::PlayerId(0),
+                turns_left: 1,
+                direction: 1,
+            },
+            deck_count: 0,
+            tower_stash_count: 0,
+            top_known: None,
+            imploding_face_up: false,
+            discard: vec![],
+            decision: None,
+            last_action: None,
+            winner: None,
+        });
+        let cats_update = GameDelta::Cats {
+            events: crate::cats::CatsEvents::for_recipient(&[], None),
+            view: cats_view.clone(),
+        };
+        let value = serde_json::to_value(&cats_update).unwrap();
+        assert_eq!(
+            serde_json::from_value::<GameDelta>(value.clone()).unwrap(),
+            cats_update
+        );
+        assert_eq!(value["game"], "cats");
+        assert!(serde_json::from_value::<GameDelta>(json!({"game":"cats"})).is_err());
+        assert!(
+            serde_json::from_value::<GameDelta>(json!({"game":"cats","events":[],"view":{}}))
+                .is_err()
+        );
+        let view = serde_json::to_value(GameView::Cats(cats_view)).unwrap();
+        assert_eq!(view["game"], "cats");
+        assert!(serde_json::from_value::<GameView>(json!({"game":"cats","payload":{}})).is_err());
         for bad in [
             json!({"payload":{}}),
             json!({"game":"unknown","payload":{}}),
             json!({"game":"bang"}),
             json!({"game":"uno","payload":null}),
             json!({"game":"werewolf","payload":42}),
+            json!({"game":"cats","payload":42}),
         ] {
             assert!(serde_json::from_value::<GameSettings>(bad.clone()).is_err());
             assert!(serde_json::from_value::<GameAction>(bad.clone()).is_err());
             assert!(serde_json::from_value::<GameView>(bad).is_err());
         }
         let bang_action = json!({"type":"end_turn","discard":[]});
-        for game in ["uno", "werewolf", "unknown"] {
+        for game in ["uno", "werewolf", "cats", "unknown"] {
             assert!(
                 serde_json::from_value::<GameAction>(json!({"game":game,"payload":bang_action}))
                     .is_err()
@@ -668,6 +812,7 @@ mod tests {
             json!({"game":"unknown","events":{},"view":{}}),
             json!({"game":"uno","view":{}}),
             json!({"game":"werewolf","events":{}}),
+            json!({"game":"cats","events":{},"view":{}}),
         ] {
             assert!(serde_json::from_value::<GameDelta>(bad).is_err());
         }

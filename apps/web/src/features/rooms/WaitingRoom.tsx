@@ -4,6 +4,7 @@ import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import type { ClientMessage, RoomView } from '../../generated/protocol';
 import { PROTOCOL_VERSION } from '../../generated/protocol';
 import { DecodedImage } from '../../shared/SaloonScene';
+import SidePanel from '../../shared/SidePanel';
 import { waitingBackdrop } from '../../shared/waitingScene';
 import type { GameClient, GameInfo, GameWaitingScene } from '../../games/types';
 import { waitingSeats } from './waitingSeats';
@@ -18,7 +19,7 @@ function ChangeGameForm({ options, disabled, send }: Pick<Props, 'disabled' | 's
   const [selection, setSelection] = useState('');
   const nextGame = options.find(game => game.id === selection);
 
-  return <form className="waiting-game-switch saloon-poster" onSubmit={event => {
+  return <form className="waiting-game-switch" onSubmit={event => {
     event.preventDefault();
     if (!disabled && nextGame) send({ v: PROTOCOL_VERSION, type: 'change_game', game: nextGame.id });
   }}>
@@ -39,6 +40,7 @@ export default function WaitingRoom({ room, roomTools, disabled, send, Settings,
   const info = registry[room.game];
   const [copyStatus, setCopyStatus] = useState('');
   const [copying, setCopying] = useState(false);
+  const [heirId, setHeirId] = useState('');
   const seatedPlayers = room.members.filter(member => member.role === 'player');
   const seats = waitingScene
     ? seatedPlayers.map((member, index) => {
@@ -50,11 +52,13 @@ export default function WaitingRoom({ room, roomTools, disabled, send, Settings,
   const spectators = room.members.filter(member => member.role === 'spectator');
   const you = room.members.find(member => member.id === room.you);
   const host = room.host === room.you;
+  const heirs = host ? room.members.filter(member => member.online && member.id !== room.you) : [];
   const waiting = room.phase === 'waiting';
   const nextGames = host && waiting ? games.filter(game => game.enabled && game.id !== room.game) : [];
   const missing = Math.max(0, room.min_players - seats.length);
   const feedback = { whileHover: { scale: reduced || disabled ? 1 : 1.02 }, whileTap: { scale: reduced || disabled ? 1 : .98 }, transition: { duration: .1 } };
-  const settings = waiting && Settings && <Settings key={JSON.stringify([room.settings, seats.length])} settings={room.settings} players={seats.length} maxPlayers={room.max_players} editable={host && !disabled} onChange={settings => send({ v: PROTOCOL_VERSION, type: 'update_settings', settings })} />;
+  const settings = waiting && Settings && <Settings key={JSON.stringify([room.settings, seats.length, host])} settings={room.settings} players={seats.length} maxPlayers={room.max_players} editable={host && !disabled} onChange={settings => send({ v: PROTOCOL_VERSION, type: 'update_settings', settings })} />;
+  const hasSettings = Boolean(settings || nextGames.length || retryLoad);
   async function copyCode(link = false) {
     setCopying(true);
     try {
@@ -66,7 +70,7 @@ export default function WaitingRoom({ room, roomTools, disabled, send, Settings,
       setCopying(false);
     }
   }
-  return <section className={`saloon-waiting${waiting ? ' with-settings' : ''}${waitingScene?.className ? ` ${waitingScene.className}` : ''}`} aria-label={`Phòng ${room.code}`}>
+  return <section className={`saloon-waiting${waiting || hasSettings ? ' with-settings' : ''}${waitingScene?.className ? ` ${waitingScene.className}` : ''}`} aria-label={`Phòng ${room.code}`}>
     <div className="waiting-stage">
       <DecodedImage className="waiting-backdrop" src={backdrop} />
       <div className="waiting-vignette" aria-hidden="true" />
@@ -102,6 +106,13 @@ export default function WaitingRoom({ room, roomTools, disabled, send, Settings,
           {host && waiting && <m.button {...feedback} className="western-button" disabled={disabled || missing > 0 || !Settings} aria-describedby="waiting-help" onClick={() => send({ v: PROTOCOL_VERSION, type: 'start_game' })}>Bắt đầu <span aria-hidden="true">→</span></m.button>}
           {host && !waiting && <m.button {...feedback} className="western-button" disabled={disabled} onClick={() => send({ v: PROTOCOL_VERSION, type: 'end_game' })}>Kết thúc ván</m.button>}
         </div>
+        {heirs.length > 0 && <div className="give-host" role="group" aria-label="Nhường chủ phòng">
+          <select aria-label="Người nhận quyền chủ phòng" disabled={disabled} value={heirs.some(member => member.id === heirId) ? heirId : ''} onChange={event => setHeirId(event.target.value)}>
+            <option value="">Nhường chủ phòng cho…</option>
+            {heirs.map(member => <option key={member.id} value={member.id}>{member.nickname}</option>)}
+          </select>
+          <button type="button" disabled={disabled || !heirs.some(member => member.id === heirId)} onClick={() => { send({ v: PROTOCOL_VERSION, type: 'transfer_host', member: heirId }); setHeirId(''); }}>Nhường</button>
+        </div>}
         <div id="waiting-help" className="waiting-help" aria-live="polite">
           {waiting && missing > 0 && <p>Cần thêm {missing} người chơi để bắt đầu.</p>}
           {waiting && !host && <p>Chờ chủ phòng bắt đầu ván.</p>}
@@ -117,13 +128,13 @@ export default function WaitingRoom({ room, roomTools, disabled, send, Settings,
         <m.button {...feedback} className="western-button quiet-button" disabled={disabled} onClick={() => send({ v: PROTOCOL_VERSION, type: 'leave_room' })}>Rời phòng</m.button>
       </nav>
     </div>
-    {nextGames.length > 0 || retryLoad ? <div className="waiting-options">
+    {hasSettings && <SidePanel className="waiting-settings" label="Cài đặt phòng" open={host || !!retryLoad}>
       {retryLoad && <div className="waiting-load-error saloon-poster">
         <p role="alert">Không tải được trò chơi. Hãy thử tải lại.</p>
         <button className="western-button" type="button" onClick={retryLoad}>Thử tải lại</button>
       </div>}
       {nextGames.length > 0 && <ChangeGameForm key={`${room.code}:${room.game}`} options={nextGames} disabled={disabled} send={send} />}
       {settings}
-    </div> : settings}
+    </SidePanel>}
   </section>;
 }

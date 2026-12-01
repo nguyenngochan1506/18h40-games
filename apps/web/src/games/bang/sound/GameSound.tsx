@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { RefObject } from 'react';
 import type { FxBatch, FxContext } from '../fx/fx';
 import { sound } from './sound';
 import { eventsToSounds, shouldPlaySound } from './soundEvents';
@@ -12,8 +13,11 @@ export function SoundControls() {
   </fieldset>;
 }
 
-export default function GameSound({ batch, ctx, enabled }: { batch: FxBatch | null; ctx: FxContext; enabled: boolean }) {
-  const seen = useRef<number | null>(null), lastTime = useRef(-Infinity);
+export default function GameSound({ batch, ctx, enabled, seenBatch }: {
+  batch: FxBatch | null; ctx: FxContext; enabled: boolean; seenBatch?: RefObject<number | null>;
+}) {
+  const localSeen = useRef<number | null>(null), lastTime = useRef(-Infinity);
+  const seen = seenBatch ?? localSeen;
   const settings = useSyncExternalStore(sound.subscribe, sound.getSettings);
   const muted = !settings.enabled || settings.volume === 0;
   useEffect(() => {
@@ -28,6 +32,6 @@ export default function GameSound({ batch, ctx, enabled }: { batch: FxBatch | nu
     const hidden = () => { if (document.hidden) clear(); };
     document.addEventListener('visibilitychange', hidden);
     return () => { document.removeEventListener('visibilitychange', hidden); clear(); };
-  }, [batch, enabled, muted]);
+  }, [batch, enabled, muted, seen]);
   return null;
 }

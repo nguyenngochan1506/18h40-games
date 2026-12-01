@@ -2,8 +2,8 @@ use crate::games::{GameSession, module};
 use crate::voice::{VoiceLease, VoiceRoom};
 use crate::{Config, Peer, QUEUE_CAPACITY, error};
 use protocol::{
-    ClientMessage, ErrorCode, GameKind, GameSeat, GameSettings, Member, PROTOCOL_VERSION, Phase,
-    Role, RoomView, ServerMessage, VoiceError, VoiceTokenResult,
+    ClientMessage, ErrorCode, GameKind, GameSeat, GameSettings, GameTablePresence, Member,
+    PROTOCOL_VERSION, Phase, Role, RoomView, ServerMessage, VoiceError, VoiceTokenResult,
 };
 use std::{
     collections::HashMap,
@@ -239,6 +239,13 @@ struct MemberState {
     offline_since: Option<Instant>,
     voice: Option<VoiceLease>,
     last_voice_grant: Option<Instant>,
+    table_presence: TablePresenceState,
+}
+
+#[derive(Default)]
+struct TablePresenceState {
+    last_update: Option<Instant>,
+    reset: Option<GameTablePresence>,
 }
 
 struct Room {
@@ -394,6 +401,38 @@ impl Room {
         }
     }
 
+    fn relay_table_presence(&self, member_id: &str, presence: GameTablePresence) -> bool {
+        if self.phase != Phase::Playing {
+            return false;
+        }
+        let Some(player) = self
+            .game
+            .as_ref()
+            .filter(|game| !game.is_over())
+            .and_then(|game| game.seats().iter().find(|seat| seat.member_id == member_id))
+        else {
+            return false;
+        };
+        for member in &self.members {
+            if member.view.id != member_id
+                && let Some(peer) = &member.connection
+            {
+                let message = ServerMessage::TablePresence {
+                    v: PROTOCOL_VERSION,
+                    player: player.player_id,
+                    presence,
+                };
+                // A cosmetic frame may be dropped without interrupting the room stream.
+                if presence == presence.reset() {
+                    peer.send(message);
+                } else {
+                    let _ = peer.outgoing.try_send(message);
+                }
+            }
+        }
+        true
+    }
+
     fn game_deadline(&self) -> Option<Instant> {
         let game = self.game.as_ref()?;
         let seat = game.awaited_seat()?;
@@ -401,7 +440,13 @@ impl Room {
             .members
             .iter()
             .find(|member| member.view.id == game.seats()[seat].member_id)?;
-        Some(member.offline_since?.max(game.waiting_since()) + self.config.offline_timeout)
+        let offline = member
+            .offline_since
+            .map(|since| since.max(game.waiting_since()) + self.config.offline_timeout);
+        [offline, game.action_deadline()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn drive_game(&mut self, now: Instant) {
@@ -485,6 +530,7 @@ impl Room {
                     offline_since: None,
                     voice: None,
                     last_voice_grant: None,
+                    table_presence: TablePresenceState::default(),
                 });
                 self.empty_since = None;
                 self.maintain_host(now);
@@ -505,14 +551,21 @@ impl Room {
                     .iter_mut()
                     .find(|m| tokens_equal(&m.token, &token))
                     .ok_or(ErrorCode::InvalidToken)?;
-                if let Some(old) = member.connection.replace(peer.clone()) {
+                let previous = member.connection.replace(peer.clone());
+                if let Some(old) = &previous {
                     old.replace();
                 }
                 member.voice = None;
                 member.last_voice_grant = None;
+                let table_presence = std::mem::take(&mut member.table_presence);
                 member.view.online = true;
                 member.offline_since = None;
                 let id = member.view.id.clone();
+                if previous.is_some()
+                    && let Some(reset) = table_presence.reset
+                {
+                    self.relay_table_presence(&id, reset);
+                }
                 self.empty_since = None;
                 self.maintain_host(now);
                 self.adjust_settings_if_changed(previous_players);
@@ -532,6 +585,35 @@ impl Room {
                     .position(|m| m.connection.as_ref().is_some_and(|p| p.id == peer.id))
                     .ok_or(ErrorCode::NotInRoom)?;
                 match message {
+                    ClientMessage::TablePresence { presence, .. } => {
+                        let member = &self.members[index];
+                        if member.view.role != Role::Player
+                            || !module(self.game_kind)
+                                .accepts_table_presence(&self.settings, presence)
+                        {
+                            return Ok(false);
+                        }
+                        let reset = presence.reset();
+                        let clearing = presence == reset;
+                        let ready = if clearing {
+                            member.table_presence.reset.is_some()
+                        } else {
+                            member
+                                .table_presence
+                                .last_update
+                                .is_none_or(|last| now - last >= Duration::from_millis(150))
+                        };
+                        if ready && self.relay_table_presence(&member.view.id, presence) {
+                            let state = &mut self.members[index].table_presence;
+                            if clearing {
+                                state.reset = None;
+                            } else {
+                                state.last_update = Some(now);
+                                state.reset = Some(reset);
+                            }
+                        }
+                        return Ok(false);
+                    }
                     ClientMessage::LeaveRoom { .. } => {
                         self.members.remove(index);
                         peer.send(ServerMessage::Left {
@@ -615,18 +697,19 @@ impl Room {
                                 self.config.game_seed,
                                 now,
                             )?;
-                            self.game = Some(game);
                             self.phase = Phase::Playing;
                             for member in &self.members {
                                 if let Some(peer) = &member.connection {
                                     peer.send(ServerMessage::GameStarted {
                                         v: PROTOCOL_VERSION,
                                         seq: 0,
-                                        seats: self.game.as_ref().unwrap().seats().to_vec(),
-                                        view: self.game.as_ref().unwrap().view(&member.view.id),
+                                        seats: game.seats().to_vec(),
+                                        view: game.view(&member.view.id),
+                                        clock_ms: game.clock_ms(),
                                     });
                                 }
                             }
+                            self.game = Some(game);
                             self.broadcast_game();
                         } else {
                             if self.phase != Phase::Playing {
@@ -636,6 +719,7 @@ impl Room {
                             self.phase = Phase::Waiting;
                             for member in &mut self.members {
                                 member.view.role = Role::Spectator;
+                                member.table_presence = TablePresenceState::default();
                             }
                             return Ok(true);
                         }
@@ -646,6 +730,19 @@ impl Room {
                         self.broadcast_game();
                         self.drive_game(now);
                         return Ok(false);
+                    }
+                    ClientMessage::TransferHost { member, .. } => {
+                        if self.members[index].view.id != self.host {
+                            return Err(ErrorCode::NotHost);
+                        }
+                        if !self
+                            .members
+                            .iter()
+                            .any(|m| m.view.id == member && m.view.online)
+                        {
+                            return Err(ErrorCode::InvalidMessage);
+                        }
+                        self.host = member;
                     }
                     ClientMessage::HostSkip { .. } => {
                         if self.members[index].view.id != self.host {

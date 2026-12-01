@@ -2,7 +2,7 @@ import GameScope from './GameScope';
 import type { GameSettingsProps } from '../types';
 import { useState } from 'react';
 import type { Expansion, GameConfig, RoleCounts } from '../../generated/protocol';
-import { expansionPacks, maxPlayersFor, roleTotal, settingsError, standardRoles } from './settings.ts';
+import { ACTION_LIMITS_SECS, expansionPacks, maxPlayersFor, roleTotal, settingsError, standardRoles } from './settings.ts';
 import './settings.css';
 
 const modes = [
@@ -30,6 +30,13 @@ function SettingsEditor({ settings, players, maxPlayers, editable, onChange }: {
     setError(null);
     setDraft({ ...draft, roles: { ...draft.roles, [role]: count } });
   }
+  function changeActionLimit(seconds: number | undefined) {
+    setError(null);
+    const next = { ...draft };
+    if (seconds === undefined) delete next.action_limit_secs;
+    else next.action_limit_secs = seconds;
+    setDraft(next);
+  }
   return <form className="room-settings saloon-poster" aria-label="Cài đặt phòng" noValidate onSubmit={event => {
     event.preventDefault();
     if (!editable) return;
@@ -51,6 +58,29 @@ function SettingsEditor({ settings, players, maxPlayers, editable, onChange }: {
       </label>)}</div>
       <p className="settings-hint">Ghế chơi tối đa: {maxPlayers} người.</p>
     </fieldset>
+    <fieldset disabled={!editable} aria-describedby="action-limit-hint">
+      <legend>Giới hạn thời gian mỗi hành động</legend>
+      <div className="room-mode-options action-limit-options">{[undefined, ...ACTION_LIMITS_SECS].map(seconds => <label key={seconds ?? 'unlimited'} className={draft.action_limit_secs === seconds ? 'is-selected' : ''}>
+        <input type="radio" name="action-limit" value={seconds ?? 'unlimited'} checked={draft.action_limit_secs === seconds} onChange={() => changeActionLimit(seconds)} />
+        <span>{seconds === undefined ? 'Không giới hạn' : `${seconds} giây`}</span>
+      </label>)}</div>
+      <p id="action-limit-hint" className="settings-hint">Hết giờ, hệ thống tự kết thúc lượt, bỏ qua đỡ đòn hoặc lật, chọn, rút, bỏ bài tùy tình huống.</p>
+    </fieldset>
+    <fieldset disabled={!editable}>
+      <legend>Giao diện bàn</legend>
+      <div className="room-mode-options"><label className={draft.first_person ? 'is-selected' : ''}>
+        <input type="checkbox" name="first-person" checked={draft.first_person === true} aria-labelledby="first-person-label" aria-describedby="first-person-hint" onChange={event => {
+          setError(null);
+          if (event.target.checked) setDraft({ ...draft, first_person: true });
+          else {
+            const next = { ...draft };
+            delete next.first_person;
+            setDraft(next);
+          }
+        }} />
+        <span><strong id="first-person-label">Góc nhìn thứ nhất (Thử nghiệm)</strong><small id="first-person-hint">Cả phòng dùng bàn 3D trên máy hỗ trợ.</small></span>
+      </label></div>
+    </fieldset>
     <fieldset disabled={!editable || players < 4} aria-describedby="role-total role-settings-hint">
       <legend>Phân vai</legend>
       <p className="fixed-sheriff">Cảnh sát trưởng <strong>1</strong></p>
@@ -65,7 +95,7 @@ function SettingsEditor({ settings, players, maxPlayers, editable, onChange }: {
       <p id="role-total" className="role-total" role="status">Tổng: {Number.isFinite(roleTotal(draft.roles)) ? roleTotal(draft.roles) : '—'}/{players} người · {players < 4 ? 'Mặc định cho 4 người' : issue ? 'Cần điều chỉnh' : 'Hợp lệ'}</p>
       <button type="button" className="settings-reset" onClick={() => { setError(null); setDraft({ ...draft, roles: standardRoles(players) }); }}>Về mặc định</button>
     </fieldset>
-    <p id="role-settings-hint" className="settings-hint">{players < 4 ? 'Chờ đủ 4 người; hiện phân vai mặc định cho 4 người.' : 'Số người chơi đổi thì phân vai về mặc định. Chế độ và bản mở rộng giữ nguyên.'}</p>
+    <p id="role-settings-hint" className="settings-hint">{players < 4 ? 'Chờ đủ 4 người; hiện phân vai mặc định cho 4 người.' : 'Số người chơi đổi thì phân vai về mặc định. Các mục khác giữ nguyên.'}</p>
     {editable && JSON.stringify(draft) !== JSON.stringify(initial) && <p className="settings-hint" role="status">Thay đổi chưa áp dụng.</p>}
     {error && <p className="settings-error" role="alert">{error}</p>}
     {editable ? <button type="submit" className="western-button">Áp dụng cài đặt</button> : <p className="settings-hint">Chỉ chủ phòng sửa cài đặt khi đang chờ.</p>}
