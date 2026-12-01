@@ -2364,6 +2364,19 @@
     padding: 8px 10px;
   }
 
+  .game-werewolf .ww-table-center .ww-action-row {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .game-werewolf .ww-table-center .ww-action-row .ww-btn {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .game-werewolf .ww-seats-arena {
     position: relative;
     inset: auto;
