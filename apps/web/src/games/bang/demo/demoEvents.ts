@@ -32,7 +32,7 @@ export const demoEvents = {
   store_card_received: { type: 'store_card_received', card: 1 },
   pool_discarded: { type: 'pool_discarded', cards: [26] },
   private_pool_discarded: { type: 'private_pool_discarded', count: 1 },
-  player_eliminated: { type: 'player_eliminated', player: 3, role: 'outlaw' },
+  player_eliminated: { type: 'player_eliminated', player: 3 },
   cards_inherited: { type: 'cards_inherited', player: 4, victim: 3, count: 2 },
   green_activated: { type: 'green_activated', player: 0, card: 1, target: null },
   table_card_taken: { type: 'table_card_taken', player: 0, target: 1, card: 70 },

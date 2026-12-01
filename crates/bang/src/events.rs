@@ -99,7 +99,6 @@ pub enum EventKind {
     },
     PlayerEliminated {
         player: PlayerId,
-        role: Role,
     },
     DecisionChanged {
         decision: Option<Decision>,

@@ -534,11 +534,12 @@ fn accepting_death_discards_everything_and_rewards_even_an_outlaw_killer() {
     assert!(events.iter().any(|e| matches!(
         e.kind,
         EventKind::PlayerEliminated {
-            player: PlayerId(1),
-            role: Role::Outlaw
+            player: PlayerId(1)
         }
     )));
     assert!(game.state.winner.is_none());
+    // Eliminated roles stay hidden from the table until the game ends.
+    assert_eq!(spectator_view(&game.state).players[1].role, None);
 }
 
 #[test]
@@ -824,7 +825,12 @@ fn hidden_information_is_noninterfering_in_views_and_filtered_draw_events() {
     game.dead(2);
     let dead_view = view(&game.state, PlayerId(2)).unwrap();
     assert!(dead_view.hand.is_empty());
-    assert_eq!(dead_view.table, spectator_view(&game.state));
+    // The dead player still knows their own role; the table does not see it.
+    let mut table = dead_view.table.clone();
+    assert_eq!(table.players[2].role, Some(game.state.players[2].role));
+    assert_eq!(spectator_view(&game.state).players[2].role, None);
+    table.players[2].role = None;
+    assert_eq!(table, spectator_view(&game.state));
     invariant(&game.state);
 }
 

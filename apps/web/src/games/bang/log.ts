@@ -56,7 +56,7 @@ export function eventsToLog(events: EventKind[], ctx: LogContext): string[] {
       }
       case 'card_discarded': return `${name(event.player)} bỏ ${cardName(event.card)}.`;
       case 'health_changed': return event.delta < 0 ? `${name(event.player)} ${event.source !== null ? `chịu đòn từ ${name(event.source)}, ` : ''}mất ${-event.delta} máu (còn ${event.health}).` : `${name(event.player)} hồi ${event.delta} máu (còn ${event.health}).`;
-      case 'player_eliminated': return `${name(event.player)} bị loại. Vai: ${roles[event.role].name}.`;
+      case 'player_eliminated': return `${name(event.player)} bị loại.`;
       case 'decision_changed': {
         waiting = event.decision;
         if (!waiting) return 'Đã giải quyết xong lượt chờ.';

@@ -132,7 +132,7 @@ export default function GameDemo() {
       if (event.type === 'cards_drawn') table.players[event.player].hand_count += event.count;
       if (event.type === 'hand_affected') { table.players[event.target].hand_count = Math.max(0, table.players[event.target].hand_count - event.count); if (event.target === 0) game.view.view.hand.shift(); if (event.kind === 'cat_balou') table.discard_top = null; }
       if (event.type === 'hand_card_affected' && event.kind === 'panic' && event.source === 0 && !game.view.view.hand.includes(event.card)) game.view.view.hand.push(event.card);
-      if (event.type === 'player_eliminated') { const p = table.players.find(p => p.id === event.player)!; p.alive = false; p.health = 0; p.role = event.role; }
+      if (event.type === 'player_eliminated') { const p = table.players.find(p => p.id === event.player)!; p.alive = false; p.health = 0; }
       if (event.type === 'card_equipped') { for (const other of table.players) if (other.id !== event.player) other.in_play = other.in_play.filter(card => card !== event.card); const p = table.players.find(p => p.id === event.player)!; if (!p.in_play.includes(event.card)) p.in_play.push(event.card); }
       if (event.type === 'turn_started') table.turn.player = event.player;
       if (event.type === 'card_passed') { table.players[event.source].in_play = table.players[event.source].in_play.filter(card => card !== event.card); if (!table.players[event.target].in_play.includes(event.card)) table.players[event.target].in_play.push(event.card); }

@@ -30,7 +30,7 @@ export const demoFx = {
   explosion: { label: 'Dynamite nổ', events: [{ type: 'draw_revealed', player: 1, reason: 'dynamite', card: 27 }, { type: 'card_discarded', player: 1, card: 65 }, { type: 'health_changed', player: 1, source: null, delta: -3, health: 0 }] },
   jail: { label: 'Jail · song sắt', events: [{ type: 'card_played', player: 0, card: 66, target: 1 }, { type: 'card_equipped', player: 1, card: 66 }] },
   duel: { label: 'Duel / Indians!', events: [{ type: 'card_played', player: 0, card: 51, target: 1 }, { type: 'card_played', player: 0, card: 54, target: null }] },
-  eliminate: { label: 'Bị loại · hồn ma', events: [{ type: 'player_eliminated', player: 1, role: 'outlaw' }] },
+  eliminate: { label: 'Bị loại · hồn ma', events: [{ type: 'player_eliminated', player: 1 }] },
   draw: { label: 'Rút bài', events: [{ type: 'cards_drawn', player: 0, count: 2 }, { type: 'cards_received', player: 0, cards: [1, 26] }] },
   steal: { label: 'Cướp bài · lá úp', events: [{ type: 'cards_stolen', source: 0, target: 1, count: 1 }] },
   turn: { label: 'Chuyển lượt', events: [{ type: 'turn_started', player: 2 }] },

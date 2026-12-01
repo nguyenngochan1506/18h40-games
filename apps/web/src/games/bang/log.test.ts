@@ -38,7 +38,7 @@ const expected: Record<EventKind['type'], string> = {
   store_card_received: 'Bạn nhận BANG! (2♦).',
   pool_discarded: 'Bỏ các lá còn lại: Missed! (3♠).',
   private_pool_discarded: 'Bỏ 1 lá từ nhóm bài riêng, giữ kín mặt lá.',
-  player_eliminated: 'Nam bị loại. Vai: Tội phạm.',
+  player_eliminated: 'Nam bị loại.',
   cards_inherited: 'An nhận 2 lá của Nam.',
   green_activated: 'Hân (bạn) bỏ lá xanh lá BANG! (2♦) để dùng hiệu ứng.',
   table_card_taken: 'Hân (bạn) lấy Mustang (9♥) từ trước mặt Minh.',

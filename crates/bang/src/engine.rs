@@ -960,7 +960,7 @@ fn eliminate<R: Rng + ?Sized>(
 ) {
     state.players[player.0].alive = false;
     let role = state.players[player.0].role;
-    events.push(Event::public(EventKind::PlayerEliminated { player, role }));
+    events.push(Event::public(EventKind::PlayerEliminated { player }));
     // Everyone with Vulture Sam's ability (Vera Custer may copy it), nearest clockwise first.
     let count = state.players.len();
     let holders: Vec<PlayerId> = (1..count)

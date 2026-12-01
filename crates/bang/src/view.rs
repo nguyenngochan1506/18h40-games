@@ -94,8 +94,8 @@ pub fn spectator_view(state: &GameState) -> SpectatorView {
                 green_ready: Some(p.ready_green().collect())
                     .filter(|ready: &Vec<_>| !ready.is_empty()),
                 copied: p.copied,
-                role: (p.role == Role::Sheriff || !p.alive || state.winner.is_some())
-                    .then_some(p.role),
+                // House rule: eliminated players keep their role hidden until the game ends.
+                role: (p.role == Role::Sheriff || state.winner.is_some()).then_some(p.role),
             })
             .collect(),
         turn: state.turn,

@@ -275,7 +275,7 @@ test('Jail held shakes the existing cage, while expiry, theft and death clear pe
   assert.equal(fx.stage.querySelectorAll('.fx-persistent-jail').length, 1);
   await fx.tick(850);
   assert.ok(fx.animationFrames.some(frames => Array.isArray(frames) && frames.some(frame => String(frame.transform).includes('translateX(8px)'))));
-  for (const [index, events] of [demoFx.jail_expired.events, [{ type: 'in_play_card_affected' as const, source: 0, target: 1, card: 66, kind: 'panic' as const }], [{ type: 'player_eliminated' as const, player: 1, role: 'outlaw' as const }]].entries()) {
+  for (const [index, events] of [demoFx.jail_expired.events, [{ type: 'in_play_card_affected' as const, source: 0, target: 1, card: 66, kind: 'panic' as const }], [{ type: 'player_eliminated' as const, player: 1 }]].entries()) {
     await fx.render({ ctx: { ...ctx, players: structuredClone(players) } });
     const removed = structuredClone(players); removed[1].in_play = []; removed[1].alive = index !== 2;
     await fx.render({ ctx: { ...ctx, players: removed }, batch: { id: index + 2, events, waiting: null } }); await fx.tick(0);
