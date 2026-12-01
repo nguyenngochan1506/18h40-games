@@ -1,0 +1,64 @@
+name: Desktop release draft
+
+on:
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    environment: desktop-stable
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Verify desktop tag and clean checkout
+        shell: bash
+        run: |
+          version=$(node --print "require('./apps/web/src-tauri/tauri.conf.json').version")
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && "$GITHUB_REF_NAME" == "desktop-v$version" ]]
+          test -z "$(git status --porcelain)"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build and sign NSIS installer
+        run: pnpm --filter web desktop:build
+        env:
+          DESKTOP_PUBLIC_ORIGIN: ${{ vars.DESKTOP_PUBLIC_ORIGIN }}
+          DESKTOP_LIVEKIT_ORIGIN: ${{ vars.DESKTOP_LIVEKIT_ORIGIN }}
+          DESKTOP_UPDATER_ENDPOINT: ${{ vars.DESKTOP_UPDATER_ENDPOINT }}
+          DESKTOP_UPDATER_PUBLIC_KEY: ${{ vars.DESKTOP_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Verify signed bundle and prepare updater manifest
+        run: node scripts/desktop-release.mjs apps/web/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis desktop-release
+        env:
+          DESKTOP_UPDATER_PUBLIC_KEY: ${{ vars.DESKTOP_UPDATER_PUBLIC_KEY }}
+
+      - name: Create draft with verified assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+            --title "18h40 games ${GITHUB_REF_NAME#desktop-v}" desktop-release/*

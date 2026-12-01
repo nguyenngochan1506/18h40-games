@@ -211,6 +211,465 @@ async fn rejoin_preserves_identity_and_closes_the_previous_connection() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_host_can_start_with_a_disconnected_waiting_player_who_can_still_rejoin() {
+    let server = TestServer::new(Config::default()).await;
+    let (mut host, joined) = server.create("Host").await;
+    let room_code = code(&joined);
+    let (mut guest, player) = server.join(room_code, "Updating").await;
+    let (_second, _) = server.join(room_code, "Second").await;
+    let (_third, _) = server.join(room_code, "Third").await;
+    host.state(|room| room["members"].as_array().unwrap().len() == 4)
+        .await;
+    guest.disconnect().await;
+    host.state(|room| member(room, you(&player))["online"] == false)
+        .await;
+    host.send(json!({"type":"start_game"})).await;
+    let started = host.until("game_started").await;
+    assert!(
+        started["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|seat| seat["member_id"] == you(&player))
+    );
+
+    let mut restored = server.connect().await;
+    restored
+        .send(json!({"type":"rejoin_room","room_code":room_code,"token":player["token"]}))
+        .await;
+    let rejoined = restored.until("joined").await;
+    assert_eq!(you(&rejoined), you(&player));
+    assert_eq!(rejoined["room"]["phase"], "playing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn desktop_update_and_a_remote_host_start_are_serialized() {
+    for prepare_first in [true, false] {
+        let server = TestServer::new(Config::default()).await;
+        let (mut host, joined) = server.create("Host").await;
+        let room_code = code(&joined);
+        let (mut guest, player) = server.join(room_code, "Updating").await;
+        let mut other_players = Vec::new();
+        for name in ["Second", "Third", "Fourth"] {
+            other_players.push(server.join(room_code, name).await.0);
+        }
+        let update_id = "ab".repeat(16);
+        let prepare = json!({"type":"prepare_desktop_update","room_code":room_code,"token":player["token"],"nonce":42,"desktop_update_id":update_id,"target_version":"0.2.0"});
+        if prepare_first {
+            guest.send(prepare.clone()).await;
+            let ack = guest.until("desktop_update_prepared").await;
+            assert_eq!(ack["nonce"], 42);
+            assert_eq!(ack["status"], "ready");
+            let waiting = guest
+                .state(|room| member(room, you(&player))["role"] == "spectator")
+                .await;
+            assert_eq!(waiting["phase"], "waiting");
+            guest.send(json!({"type":"take_seat"})).await;
+            guest.error("wrong_phase").await;
+            let mut early = server.connect().await;
+            early.send(json!({"type":"rejoin_room","room_code":room_code,"token":player["token"],"desktop_update_id":update_id})).await;
+            let premature = early.until("joined").await;
+            assert_eq!(
+                member(&premature["room"], you(&player))["role"],
+                "spectator"
+            );
+            early.send(json!({"type":"finish_desktop_update","room_code":room_code,"token":player["token"],"nonce":43,"desktop_update_id":update_id,"target_version":"0.2.0","outcome":{"type":"installed","version":"0.1.0"}})).await;
+            assert_eq!(
+                early.until("desktop_update_finished").await["status"],
+                "version_pending"
+            );
+            guest = early;
+        }
+        host.send(json!({"type":"start_game"})).await;
+        let started = host.until("game_started").await;
+        let seats = started["seats"].as_array().unwrap();
+        assert_eq!(seats.len(), if prepare_first { 4 } else { 5 });
+        assert_eq!(
+            seats.iter().any(|seat| seat["member_id"] == you(&player)),
+            !prepare_first
+        );
+
+        if prepare_first {
+            let spectator = guest.until("game_started").await;
+            assert_eq!(spectator["view"]["payload"]["perspective"], "spectator");
+            guest.disconnect().await;
+            host.state(|room| member(room, you(&player))["online"] == false)
+                .await;
+            tokio::time::advance(Duration::from_secs(61)).await;
+            let mut restored = server.connect().await;
+            restored.send(json!({"type":"finish_desktop_update","room_code":room_code,"token":player["token"],"nonce":44,"desktop_update_id":update_id,"target_version":"0.2.0","outcome":{"type":"installed","version":"0.2.0"}})).await;
+            assert_eq!(
+                restored.until("desktop_update_finished").await["status"],
+                "finished"
+            );
+            restored
+                .send(json!({"type":"rejoin_room","room_code":room_code,"token":player["token"]}))
+                .await;
+            let rejoined = restored.until("joined").await;
+            assert_eq!(rejoined["token"], player["token"]);
+            assert_eq!(you(&rejoined), you(&player));
+            assert_eq!(member(&rejoined["room"], you(&player))["role"], "spectator");
+            assert_eq!(
+                rejoined["game"]["view"]["payload"]["perspective"],
+                "spectator"
+            );
+            restored.send(json!({"type":"game_action","action":{"game":"bang","payload":bang::Action::EndTurn { discard: vec![] }}})).await;
+            restored.error("illegal_action").await;
+        } else {
+            guest.until("game_started").await;
+            let playing = guest.state(|room| room["phase"] == "playing").await;
+            assert_eq!(member(&playing, you(&player))["role"], "player");
+            guest.send(prepare).await;
+            let ack = guest.until("desktop_update_prepared").await;
+            assert_eq!(ack["nonce"], 42);
+            assert_eq!(ack["status"], "wrong_phase");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saved_desktop_session_recovers_its_waiting_seat_only_with_the_current_handoff_id() {
+    let server = TestServer::new(Config::default()).await;
+    let (mut host, joined) = server.create("Host").await;
+    let room_code = code(&joined);
+    let (mut guest, player) = server.join(room_code, "Updating").await;
+    let old_id = "ab".repeat(16);
+    let current_id = "cd".repeat(16);
+    let request = |id: &str| json!({"type":"prepare_desktop_update","room_code":room_code,"token":player["token"],"nonce":42,"desktop_update_id":id,"target_version":"0.2.0"});
+    let finish = |id: &str, outcome: Value| json!({"type":"finish_desktop_update","room_code":room_code,"token":player["token"],"nonce":43,"desktop_update_id":id,"target_version":"0.2.0","outcome":outcome});
+    let rejoin = json!({"type":"rejoin_room","room_code":room_code,"token":player["token"]});
+
+    let mut lobby = server.connect().await;
+    lobby.send(request(&old_id)).await;
+    assert_eq!(
+        lobby.until("desktop_update_prepared").await["status"],
+        "conflict"
+    );
+    host.send(request(&old_id)).await;
+    assert_eq!(
+        host.until("desktop_update_prepared").await["status"],
+        "conflict"
+    );
+    guest.disconnect().await;
+    host.state(|room| member(room, you(&player))["online"] == false)
+        .await;
+
+    let older_version = protocol::PROTOCOL_VERSION - 1;
+    let mut older_request = request(&old_id);
+    older_request["v"] = json!(older_version);
+    lobby
+        .0
+        .send(Message::Text(older_request.to_string().into()))
+        .await
+        .unwrap();
+    let ack: Value =
+        serde_json::from_str(lobby.0.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(
+        ack,
+        json!({"v":older_version,"type":"desktop_update_prepared","nonce":42,"status":"ready"})
+    );
+    let mut early = server.connect().await;
+    early.send(rejoin.clone()).await;
+    let premature = early.until("joined").await;
+    assert_eq!(
+        member(&premature["room"], you(&player))["role"],
+        "spectator"
+    );
+    early
+        .send(finish(
+            &old_id,
+            json!({"type":"installed","version":"0.1.0"}),
+        ))
+        .await;
+    assert_eq!(
+        early.until("desktop_update_finished").await["status"],
+        "version_pending"
+    );
+
+    let mut cancel = finish(&old_id, json!({"type":"cancelled"}));
+    cancel["v"] = json!(older_version);
+    lobby
+        .0
+        .send(Message::Text(cancel.to_string().into()))
+        .await
+        .unwrap();
+    let ack: Value =
+        serde_json::from_str(lobby.0.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(
+        ack,
+        json!({"v":older_version,"type":"desktop_update_finished","nonce":43,"status":"finished"})
+    );
+    let recovered = early
+        .state(|room| member(room, you(&player))["role"] == "player")
+        .await;
+    assert_eq!(recovered["phase"], "waiting");
+
+    early.send(request(&current_id)).await;
+    assert_eq!(
+        early.until("desktop_update_prepared").await["status"],
+        "ready"
+    );
+    lobby
+        .send(finish(&current_id, json!({"type":"cancelled"})))
+        .await;
+    assert_eq!(
+        lobby.until("desktop_update_finished").await["status"],
+        "conflict"
+    );
+    let mut stale = server.connect().await;
+    stale.send(rejoin.clone()).await;
+    let joined = stale.until("joined").await;
+    assert_eq!(member(&joined["room"], you(&player))["role"], "spectator");
+    stale
+        .send(finish(&old_id, json!({"type":"cancelled"})))
+        .await;
+    assert_eq!(
+        stale.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    stale.send(json!({"type":"take_seat"})).await;
+    stale.error("wrong_phase").await;
+
+    let mut recovered = server.connect().await;
+    recovered
+        .send(finish(
+            &current_id,
+            json!({"type":"installed","version":"0.3.0"}),
+        ))
+        .await;
+    assert_eq!(
+        recovered.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    recovered.send(rejoin).await;
+    let joined = recovered.until("joined").await;
+    assert_eq!(you(&joined), you(&player));
+    assert_eq!(joined["token"], player["token"]);
+    assert_eq!(member(&joined["room"], you(&player))["role"], "player");
+
+    let never_prepared = "ef".repeat(16);
+    recovered
+        .send(finish(&never_prepared, json!({"type":"cancelled"})))
+        .await;
+    assert_eq!(
+        recovered.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    recovered.send(request(&never_prepared)).await;
+    assert_eq!(
+        recovered.until("desktop_update_prepared").await["status"],
+        "conflict"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn desktop_finish_retires_only_the_requested_marker() {
+    let server = TestServer::new(Config::default()).await;
+    let (_host, joined) = server.create("Host").await;
+    let room_code = code(&joined);
+    let (mut guest, player) = server.join(room_code, "Updating").await;
+    let mut second_socket = server.connect().await;
+    let orphan = "ab".repeat(16);
+    let current = "cd".repeat(16);
+    let stale = "ef".repeat(16);
+    let retry = "12".repeat(16);
+    let prepare = |id: &str| json!({"type":"prepare_desktop_update","room_code":room_code,"token":player["token"],"nonce":1,"desktop_update_id":id,"target_version":"0.2.0"});
+    let finish = |id: &str, outcome: Value| json!({"type":"finish_desktop_update","room_code":room_code,"token":player["token"],"nonce":2,"desktop_update_id":id,"target_version":"0.2.0","outcome":outcome});
+
+    second_socket
+        .send(finish(
+            &orphan,
+            json!({"type":"installed","version":"0.1.0"}),
+        ))
+        .await;
+    assert_eq!(
+        second_socket.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    guest.send(prepare(&orphan)).await;
+    assert_eq!(
+        guest.until("desktop_update_prepared").await["status"],
+        "conflict"
+    );
+    guest.send(prepare(&current)).await;
+    assert_eq!(
+        guest.until("desktop_update_prepared").await["status"],
+        "ready"
+    );
+
+    let mut newer_socket = server.connect().await;
+    newer_socket
+        .send(finish(&stale, json!({"type":"cancelled"})))
+        .await;
+    assert_eq!(
+        newer_socket.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    newer_socket
+        .send(finish(
+            &current,
+            json!({"type":"installed","version":"0.1.0"}),
+        ))
+        .await;
+    assert_eq!(
+        newer_socket.until("desktop_update_finished").await["status"],
+        "version_pending"
+    );
+    guest
+        .send(finish(&current, json!({"type":"cancelled"})))
+        .await;
+    assert_eq!(
+        guest.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+
+    for id in [&orphan, &stale, &current] {
+        guest.send(prepare(id)).await;
+        assert_eq!(
+            guest.until("desktop_update_prepared").await["status"],
+            "conflict"
+        );
+    }
+    guest.send(prepare(&retry)).await;
+    assert_eq!(
+        guest.until("desktop_update_prepared").await["status"],
+        "ready"
+    );
+    guest.disconnect().await;
+    let mut replacement = server.connect().await;
+    replacement
+        .send(finish(&retry, json!({"type":"cancelled"})))
+        .await;
+    assert_eq!(
+        replacement.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    replacement.send(json!({"type":"take_seat"})).await;
+    replacement.error("not_in_room").await;
+    replacement
+        .send(json!({"type":"rejoin_room","room_code":room_code,"token":player["token"]}))
+        .await;
+    let resumed = replacement.until("joined").await;
+    assert_eq!(you(&resumed), you(&player));
+    assert_eq!(member(&resumed["room"], you(&player))["role"], "player");
+    replacement.send(json!({"type":"take_seat"})).await;
+    replacement.send(json!({"type":"ping","nonce":3})).await;
+    assert_eq!(replacement.until("pong").await["nonce"], 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn desktop_retirement_rollover_fences_existing_sockets_and_can_reconnect() {
+    let server = TestServer::new(Config::default()).await;
+    let (mut host, joined) = server.create("Host").await;
+    let room_code = code(&joined);
+    let (mut member_socket, member_joined) = server.join(room_code, "Updating").await;
+    let mut late_socket = server.connect().await;
+    // Ensure this socket has a server-side connection ID before the rollover.
+    late_socket.send(json!({"type":"ping","nonce":1})).await;
+    late_socket.until("pong").await;
+    let mut finisher = server.connect().await;
+    let marker = |number: u32| format!("{number:032x}");
+    let prepare = |id: &str| json!({"type":"prepare_desktop_update","room_code":room_code,"token":member_joined["token"],"nonce":1,"desktop_update_id":id,"target_version":"0.2.0"});
+    let finish = |id: &str| json!({"type":"finish_desktop_update","room_code":room_code,"token":member_joined["token"],"nonce":2,"desktop_update_id":id,"target_version":"0.2.0","outcome":{"type":"cancelled"}});
+
+    for number in 0..64 {
+        finisher.send(finish(&marker(number))).await;
+        assert_eq!(
+            finisher.until("desktop_update_finished").await["status"],
+            "finished"
+        );
+    }
+    finisher.send(finish(&marker(0))).await;
+    assert_eq!(
+        finisher.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    let active = marker(65);
+    member_socket.send(prepare(&active)).await;
+    assert_eq!(
+        member_socket.until("desktop_update_prepared").await["status"],
+        "ready"
+    );
+
+    finisher.send(finish(&marker(64))).await;
+    assert_eq!(
+        finisher.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    member_socket.send(prepare(&active)).await;
+    assert_eq!(
+        member_socket.until("desktop_update_prepared").await["status"],
+        "ready"
+    );
+    member_socket.send(finish(&active)).await;
+    assert_eq!(
+        member_socket.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    member_socket.disconnect().await;
+    host.state(|room| {
+        room["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|member| member["id"] == you(&member_joined) && member["online"] == false)
+    })
+    .await;
+
+    late_socket.send(prepare(&marker(0))).await;
+    let Message::Close(Some(frame)) = late_socket.0.next().await.unwrap().unwrap() else {
+        panic!("A socket from the retired generation must reconnect before prepare");
+    };
+    assert_eq!(u16::from(frame.code), 1012);
+
+    let mut fresh = server.connect().await;
+    fresh
+        .send(json!({"type":"rejoin_room","room_code":room_code,"token":member_joined["token"]}))
+        .await;
+    let rejoined = fresh.until("joined").await;
+    assert_eq!(rejoined["token"], member_joined["token"]);
+    assert_eq!(you(&rejoined), you(&member_joined));
+    assert_eq!(
+        member(&rejoined["room"], you(&member_joined))["role"],
+        "player"
+    );
+
+    let retry = marker(66);
+    fresh.send(prepare(&retry)).await;
+    assert_eq!(
+        fresh.until("desktop_update_prepared").await["status"],
+        "ready"
+    );
+    for number in 0..65 {
+        finisher.send(finish(&marker(number))).await;
+        assert_eq!(
+            finisher.until("desktop_update_finished").await["status"],
+            "finished"
+        );
+    }
+    finisher.send(finish(&retry)).await;
+    assert_eq!(
+        finisher.until("desktop_update_finished").await["status"],
+        "conflict"
+    );
+    fresh.send(prepare(&retry)).await;
+    assert_eq!(
+        fresh.until("desktop_update_prepared").await["status"],
+        "ready"
+    );
+    fresh.send(finish(&retry)).await;
+    assert_eq!(
+        fresh.until("desktop_update_finished").await["status"],
+        "finished"
+    );
+    fresh.send(prepare(&marker(67))).await;
+    assert_eq!(
+        fresh.until("desktop_update_prepared").await["status"],
+        "ready"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn host_can_transfer_host_to_online_member() {
     let server = TestServer::new(Config::default()).await;
     let (mut host, joined) = server.create("Host").await;
@@ -352,7 +811,7 @@ async fn resource_limits_and_empty_room_cleanup_use_virtual_time() {
 #[tokio::test(start_paused = true)]
 async fn websocket_origin_and_size_limits() {
     let server = TestServer::new(Config {
-        allowed_origins: vec!["https://trusted.example".into()],
+        allowed_origins: vec!["https://trusted.example".into(), "null".into()],
         ..Config::default()
     })
     .await;

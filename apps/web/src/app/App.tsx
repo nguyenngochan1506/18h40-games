@@ -4,7 +4,7 @@ import { AnimatePresence, LazyMotion, domAnimation } from 'motion/react';
 import { SaloonBackdrop, SceneTransition } from '../shared/SaloonScene';
 import '../shared/saloon.css';
 import { PROTOCOL_VERSION } from '../generated/protocol';
-import type { ClientMessage, GameTablePresence, RoomView, ServerMessage } from '../generated/protocol';
+import type { ClientMessage, DesktopUpdateStatus, GameTablePresence, RoomView, ServerMessage } from '../generated/protocol';
 import Room from '../features/rooms/Room';
 import VoiceControls from '../features/rooms/VoiceControls';
 import { createVoice } from '../features/rooms/voice';
@@ -15,13 +15,22 @@ import { errorMessages } from '../shared/lib/errors';
 import { connectSocket } from '../shared/lib/socket';
 import { createRequestTracker } from '../shared/lib/request';
 import { loadSession, retryDelay, saveSession } from '../shared/lib/session';
+import type { Session } from '../shared/lib/session';
 import { isValidRoomCode, normalizeRoomCode, roomPath, roomRoute } from '../shared/lib/roomRoute';
 import { loadGame } from '../games/registry';
 import LeaveRoomDialog from './LeaveRoomDialog';
+import { DesktopUpdateNotice, useDesktopUpdate } from './desktopUpdate';
+import { createDesktopHandoffRecovery, forgetDesktopHandoff, readDesktopHandoffs, saveDesktopHandoff } from './desktopHandoffs';
+import type { DesktopHandoff } from './desktopHandoffs';
 
 const Lobby = lazy(() => import('../features/lobby/Lobby'));
 
 type ConnectionStatus = 'Đang kết nối' | 'Đã kết nối' | 'Đang kết nối lại…' | 'Mất kết nối';
+type DesktopPreparation = { connection: WebSocket; nonce: number; resolve: (status: DesktopUpdateStatus | null) => void };
+
+function rejoinMessage(saved: Session): ClientMessage {
+  return { v: PROTOCOL_VERSION, type: 'rejoin_room', room_code: saved.roomCode, token: saved.token };
+}
 
 export default function App() {
   const location = useLocation(), navigate = useNavigate();
@@ -33,6 +42,12 @@ export default function App() {
   const session = useRef(initialSession);
   const socket = useRef<WebSocket | null>(null);
   const membership = useRef<WebSocket | null>(null);
+  const replacedSession = useRef(false);
+  const desktopPreparation = useRef<DesktopPreparation | null>(null);
+  const installingHandoff = useRef<DesktopHandoff | null>(null);
+  const [handoffRecovery] = useState(createDesktopHandoffRecovery);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const installLocked = useRef(false);
   const [voice] = useState(createVoice);
   const [tablePresence] = useState(createTablePresence);
   const [room, setRoom] = useState<RoomView | null>(null);
@@ -43,7 +58,7 @@ export default function App() {
   const [gameState, setGameState] = useState<GameSyncState>(initialGameState);
   const gameRef = useRef(gameState);
   const game = gameState.game;
-  const canRestore = () => Boolean(session.current && !suppressRestore.current && !routeRef.current.invalid && (!routeRef.current.code || routeRef.current.code === session.current.roomCode));
+  const canRestore = () => Boolean(!installLocked.current && !replacedSession.current && session.current && !suppressRestore.current && !routeRef.current.invalid && (!routeRef.current.code || routeRef.current.code === session.current.roomCode));
   const [restoring, setRestoring] = useState(canRestore);
   const [status, setStatus] = useState<ConnectionStatus>(restoring ? 'Đang kết nối lại…' : 'Đang kết nối');
   const [pending, setPending] = useState(false);
@@ -56,8 +71,106 @@ export default function App() {
   const [requests] = useState(() => createRequestTracker<WebSocket>((connection) => {
     reconnect(connection, 'Máy chủ chưa phản hồi sau 15 giây. Đang kết nối lại để đồng bộ trạng thái.');
   }));
+  const desktopUpdate = useDesktopUpdate(canInstallUpdate, prepareInstall, () => releaseInstall(true));
+
+  useEffect(() => {
+    if (!desktopUpdate.enabled) return;
+    const records = readDesktopHandoffs();
+    if (!records.length) return;
+    let stopped = false;
+    for (const record of records) if (record.cancelled) handoffRecovery.add(record, { type: 'cancelled' });
+    handoffRecovery.flush(socket.current);
+    void import('@tauri-apps/api/app').then(module => module.getVersion()).then(version => {
+      if (stopped) return;
+      for (const record of records) if (!record.cancelled) handoffRecovery.add(record, { type: 'installed', version });
+      handoffRecovery.flush(socket.current);
+    }).catch(() => undefined);
+    return () => { stopped = true; };
+  }, [desktopUpdate.enabled, handoffRecovery]);
+
+  function canInstallUpdate() {
+    if (installLocked.current || replacedSession.current || requests.pending || gameRef.current.game || gameRef.current.desynced) return false;
+    const current = roomRef.current;
+    if (!current) return !session.current || socket.current?.readyState === WebSocket.OPEN;
+    return session.current?.roomCode === current.code && current.phase === 'waiting'
+      && socket.current?.readyState === WebSocket.OPEN && membership.current === socket.current;
+  }
+
+  function settleDesktopPreparation(connection: WebSocket, status: DesktopUpdateStatus | null) {
+    const request = desktopPreparation.current;
+    if (!request || request.connection !== connection) return;
+    desktopPreparation.current = null;
+    requests.cancel(connection);
+    setPending(false);
+    request.resolve(status);
+  }
+
+  function releaseInstall(recover: boolean) {
+    installLocked.current = false;
+    setUpdateInstalling(false);
+    const record = installingHandoff.current;
+    installingHandoff.current = null;
+    if (!recover) {
+      if (record) forgetDesktopHandoff(record);
+      return;
+    }
+    const connection = socket.current;
+    if (record) {
+      saveDesktopHandoff({ ...record, cancelled: true });
+      handoffRecovery.add(record, { type: 'cancelled' });
+      handoffRecovery.flush(connection);
+    }
+    if (replacedSession.current) return;
+    if (connection?.readyState === WebSocket.OPEN) restoreForRoute(connection);
+    else setRestoring(canRestore());
+  }
+
+  async function prepareInstall(target: string): Promise<boolean> {
+    if (!canInstallUpdate()) return false;
+    const saved = session.current;
+    if (!saved) {
+      installLocked.current = true;
+      setUpdateInstalling(true);
+      return true;
+    }
+    const connection = socket.current;
+    if (connection?.readyState !== WebSocket.OPEN) return false;
+    if (readDesktopHandoffs().some(record => record.roomCode === saved.roomCode && record.token === saved.token)) {
+      setError('Phiên phòng vẫn đang chờ cập nhật. Hoàn tất lần cài đang chạy hoặc dùng bộ cài cứu hộ.');
+      return false;
+    }
+    const updateId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2, '0')).join('');
+    const record = { ...saved, id: updateId, target };
+    if (!saveDesktopHandoff(record)) {
+      setError('Chưa lưu được phiên phòng để cập nhật. Hãy thử lại khi bộ nhớ ứng dụng khả dụng.');
+      return false;
+    }
+    const nonce = requests.start(connection);
+    if (nonce === null) { forgetDesktopHandoff(record); return false; }
+    installingHandoff.current = record;
+    installLocked.current = true;
+    setUpdateInstalling(true);
+    setPending(true);
+    const status = await new Promise<DesktopUpdateStatus | null>(resolve => {
+      desktopPreparation.current = { connection, nonce, resolve };
+      const message: ClientMessage = { v: PROTOCOL_VERSION, type: 'prepare_desktop_update', nonce,
+        room_code: saved.roomCode, token: saved.token, desktop_update_id: updateId, target_version: target };
+      try { connection.send(JSON.stringify(message)); }
+      catch { reconnect(connection, 'Kết nối vừa gián đoạn. Hãy chờ kết nối lại.'); }
+    });
+    const accepted = status === 'ready' || status === 'no_membership';
+    if (status === 'no_membership') {
+      forgetDesktopHandoff(record);
+      installingHandoff.current = null;
+    }
+    if (accepted && socket.current === connection && connection.readyState === WebSocket.OPEN) return true;
+    releaseInstall(status === null || status === 'ready');
+    return false;
+  }
 
   function clearRequest(connection: WebSocket, mayResume = true) {
+    settleDesktopPreparation(connection, null);
     voice.detach(connection, mayResume);
     requests.cancel(connection);
     membership.current = null;
@@ -118,7 +231,7 @@ export default function App() {
     const saved = session.current!;
     entry.current = { type: 'rejoin_room', code: saved.roomCode, invite: !!routeRef.current.code, path: routeRef.current.path };
     setRestoring(true);
-    submit(connection, { v: PROTOCOL_VERSION, type: 'rejoin_room', room_code: saved.roomCode, token: saved.token });
+    submit(connection, rejoinMessage(saved));
     return true;
   }
 
@@ -162,6 +275,8 @@ export default function App() {
       const connection = connectSocket();
       socket.current = connection;
       connection.onopen = () => {
+        handoffRecovery.flush(connection);
+        if (replacedSession.current) return;
         if (!restoreForRoute(connection)) {
           attempt = 0;
           setRestoring(false);
@@ -177,6 +292,50 @@ export default function App() {
             return;
           }
           if (message.v !== PROTOCOL_VERSION) throw new Error('Unsupported protocol version');
+          if (message.type === 'desktop_update_finished') {
+            handoffRecovery.receive(connection, message);
+            return;
+          }
+          const preparing = desktopPreparation.current;
+          if (message.type === 'desktop_update_prepared') {
+            if (preparing?.connection === connection && preparing.nonce === message.nonce
+              && ['ready', 'no_membership', 'wrong_phase', 'conflict'].includes(message.status)) {
+              settleDesktopPreparation(connection, message.status);
+            }
+            return;
+          }
+          if (preparing?.connection === connection && message.type === 'pong') return;
+          if (preparing?.connection === connection && message.type === 'error') {
+            if (message.code === 'unsupported_version' || message.code === 'invalid_message') {
+              setError('Máy chủ chưa hỗ trợ xác nhận cập nhật cho phiên phòng. Hãy dùng bộ cài cứu hộ.');
+              settleDesktopPreparation(connection, 'conflict');
+            } else {
+              settleDesktopPreparation(connection, null);
+            }
+            return;
+          }
+          if (desktopUpdate.enabled && message.type === 'error' && message.code === 'unsupported_version') {
+            // The server rejects the request's ping too, so no pong will clear the barrier.
+            if (requests.cancel(connection)) {
+              void desktopUpdate.check(true);
+              setPending(false);
+              setRequestVersion(value => value + 1);
+            }
+            leaving.current = false;
+            setErrorCode(message.code);
+            setError('Phiên bản desktop không tương thích. Hãy cập nhật ứng dụng để tiếp tục.');
+            const rejected = entry.current;
+            if (rejected) {
+              clearRequest(connection, false);
+              updateRoom(null);
+              setGameSync(initialGameState);
+              suppressRestore.current = true;
+              setRestoring(false);
+              setStatus('Đã kết nối');
+              if (!rejected.cancelled && rejected.path === routeRef.current.path) void navigate('/', { replace: true });
+            }
+            return;
+          }
           if (message.type === 'table_presence') {
             const current = roomRef.current;
             const seat = gameRef.current.game?.seats.find(seat => seat.player_id === message.player);
@@ -288,13 +447,16 @@ export default function App() {
         connection.onopen = null; connection.onmessage = null; connection.onerror = null; connection.onclose = null;
         clearRequest(connection, event.code !== 4001);
         if (event.code === 4001) {
+          replacedSession.current = true;
           setStatus('Mất kết nối');
           setRestoring(false);
           setError('Phiên đã được mở ở nơi khác. Tải lại trang nếu muốn vào lại tại đây.');
-          return;
+          if (!installLocked.current && !handoffRecovery.pending) return;
         }
-        setStatus('Đang kết nối lại…');
-        setRestoring(canRestore());
+        if (!replacedSession.current) {
+          setStatus('Đang kết nối lại…');
+          setRestoring(canRestore());
+        }
         timer = setTimeout(connect, retryDelay(attempt++));
       };
     }
@@ -304,6 +466,7 @@ export default function App() {
       clearTimeout(timer);
       const connection = socket.current;
       if (connection) {
+        settleDesktopPreparation(connection, null);
         voice.detach(connection, false);
         requests.cancel(connection);
         connection.onopen = null;
@@ -318,7 +481,7 @@ export default function App() {
 
   function send(message: ClientMessage) {
     const connection = socket.current;
-    if (connection?.readyState !== WebSocket.OPEN || inputLocked({ connected: status === 'Đã kết nối', pending: requests.pending, restoring, desynced: gameRef.current.desynced })) return;
+    if (installLocked.current || connection?.readyState !== WebSocket.OPEN || inputLocked({ connected: status === 'Đã kết nối', pending: requests.pending, restoring, desynced: gameRef.current.desynced })) return;
     if (message.type === 'leave_room') {
       leaving.current = true;
       voice.leave();
@@ -334,16 +497,16 @@ export default function App() {
       if (saved && !roomRef.current) {
         if (message.type === 'join_room' && message.room_code === saved.roomCode) {
           entry.current.type = 'rejoin_room';
-          submit(connection, { v: PROTOCOL_VERSION, type: 'rejoin_room', room_code: saved.roomCode, token: saved.token }); return;
+          submit(connection, rejoinMessage(saved)); return;
         }
         switching.current = 'restore';
-        submit(connection, [{ v: PROTOCOL_VERSION, type: 'rejoin_room', room_code: saved.roomCode, token: saved.token }, { v: PROTOCOL_VERSION, type: 'leave_room' }, message]); return;
+        submit(connection, [rejoinMessage(saved), { v: PROTOCOL_VERSION, type: 'leave_room' }, message]); return;
       }
     }
     submit(connection, message);
   }
 
-  const disabled = inputLocked({ connected: status === 'Đã kết nối', pending, restoring, desynced: gameState.desynced });
+  const disabled = inputLocked({ connected: status === 'Đã kết nối', pending: pending || updateInstalling, restoring, desynced: gameState.desynced });
   const playing = room && room.phase !== 'waiting' && game;
   const sceneKey = room ? `${room.code}-${playing ? 'game' : 'waiting'}` : restoring ? 'restoring' : 'lobby';
   return (
@@ -354,6 +517,7 @@ export default function App() {
       <p className="connection-status mt-3 text-sm text-stone-600" role="status" aria-live="polite">{status}{status === 'Đang kết nối lại…' ? ' Hãy kiểm tra mạng; phiên sẽ tự khôi phục.' : status === 'Mất kết nối' ? ' Hãy tải lại trang để vào lại.' : ''}</p>
       {gameState.desynced && <p className="connection-alert mt-5 border-l-2 border-amber-700 pl-3 text-sm text-amber-900" role="alert">Bàn chơi đang mất đồng bộ. Đang kết nối lại để lấy trạng thái mới; tạm khóa thao tác.</p>}
       {error && <p className="connection-alert mt-5 border-l-2 border-red-700 pl-3 text-sm text-red-800" role="alert">{error}</p>}
+      {(updateInstalling || !restoring && (!room || room.phase === 'waiting')) && <DesktopUpdateNotice update={desktopUpdate} canInstall={canInstallUpdate()} />}
       <Suspense fallback={null}><div className="app-scenes"><AnimatePresence initial={false}><SceneTransition key={sceneKey}>
       {room ? <Room room={room} voice={voice} tablePresence={tablePresence} publishTablePresence={publishTablePresence} roomTools={<VoiceControls voice={voice} members={room.members} blocked={leaving.current || blocker.state === 'blocked'} />} sync={gameState} consume={consumeGameFrames} fxEnabled={status === 'Đã kết nối' && !restoring && !gameState.desynced} disabled={disabled} pending={pending} requestVersion={requestVersion} actionError={error} actionErrorCode={errorCode} send={send} /> : restoring ? <section className="saloon-restoring"><SaloonBackdrop /><div className="saloon-poster"><h2 data-scene-title tabIndex={-1}>Đang vào lại phòng</h2><p role="status">Đang khôi phục phiên. Bạn sẽ trở về đúng chỗ khi kết nối thành công.</p></div></section> : <Lobby disabled={disabled} send={send} inviteCode={code === undefined ? null : route.code} previousRoom={session.current?.roomCode} returnToRoom={() => { const saved = session.current; if (saved) void navigate(roomPath(saved.roomCode)); }} dismissInvite={() => void navigate('/')} />}
       </SceneTransition></AnimatePresence></div></Suspense>

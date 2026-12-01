@@ -1,5 +1,6 @@
 import { Container, Graphics, Sprite, Ticker, WebGLRenderer } from 'pixi.js';
 import 'pixi.js/graphics';
+import { isTauri } from '@tauri-apps/api/core';
 import type { FxCue } from './fx';
 import type { Winner } from '../../../generated/protocol';
 import { AMBIENT_LIMIT, ParticlePool, particleBursts, winnerColors } from './particles';
@@ -8,6 +9,8 @@ type Point = { x: number; y: number };
 export type ParticleRenderer = Awaited<ReturnType<typeof createParticleRenderer>>;
 
 export async function createParticleRenderer(host: HTMLElement, canvas: HTMLCanvasElement, context: WebGL2RenderingContext) {
+  // Pixi's CSP-compatible entry replaces its generated shader functions.
+  if (isTauri()) await import('pixi.js/unsafe-eval');
   const renderer = new WebGLRenderer();
   const stage = new Container();
   const ticker = new Ticker();

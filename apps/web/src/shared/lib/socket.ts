@@ -1,5 +1,7 @@
+import { publicOrigin } from './publicOrigin';
+
 export function connectSocket(): WebSocket {
-  const url = new URL('/ws', window.location.href);
-  url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = new URL('/ws', publicOrigin());
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return new WebSocket(url);
 }

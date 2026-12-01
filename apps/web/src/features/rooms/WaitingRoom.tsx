@@ -10,6 +10,7 @@ import type { GameClient, GameInfo, GameWaitingScene } from '../../games/types';
 import { waitingSeats } from './waitingSeats';
 import { games, registry } from '../../games/registry';
 import { inviteLink } from '../../shared/lib/roomRoute';
+import { publicOrigin } from '../../shared/lib/publicOrigin';
 import { copyText } from '../../shared/lib/clipboard';
 
 type Props = { room: RoomView; roomTools?: ReactNode; disabled: boolean; send: (message: ClientMessage) => void; Settings?: GameClient['Settings']; waitingScene?: GameWaitingScene; retryLoad?: () => void };
@@ -62,7 +63,7 @@ export default function WaitingRoom({ room, roomTools, disabled, send, Settings,
   async function copyCode(link = false) {
     setCopying(true);
     try {
-      await copyText(link ? inviteLink(window.location.origin, room.code) : room.code);
+      await copyText(link ? inviteLink(publicOrigin(), room.code) : room.code);
       setCopyStatus(link ? 'Đã sao chép link' : 'Đã chép');
     } catch {
       setCopyStatus(`Chưa sao chép được. Hãy gửi mã ${room.code} cho bạn bè.`);

@@ -4,6 +4,8 @@
 .saloon-app > .connection-status { position: absolute; z-index: 30; top: 16px; left: 24px; margin: 0; color: #e9cfa0; font-size: 12px; text-shadow: 0 1px 4px #080503; }
 .saloon-app > .connection-status::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: #d2b071; box-shadow: 0 0 8px #e4a34888; }
 .saloon-app > .connection-alert { position: fixed; z-index: 60; top: 48px; left: 50%; transform: translateX(-50%); width: min(600px, calc(100% - 32px)); margin: 0; padding: 12px 20px; border: 2px solid #b58049; background: #eed1a1; color: #732b1c; font-size: 14px; box-shadow: 0 6px 20px #100804aa; }
+.saloon-app:has(> .desktop-update) { padding-top: 40px; }
+.saloon-app:has(> .desktop-update) > .connection-alert { position: static; transform: none; width: auto; margin: 0 16px 8px; }
 .app-scenes { display: grid; isolation: isolate; }
 .app-scene { grid-area: 1 / 1; min-width: 0; }
 .app-scene[inert] { pointer-events: none; }

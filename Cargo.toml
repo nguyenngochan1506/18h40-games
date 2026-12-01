@@ -1,5 +1,6 @@
 [workspace]
 members = ["apps/server", "crates/protocol", "crates/bang", "crates/uno", "crates/werewolf", "crates/cats"]
+exclude = ["apps/web/src-tauri"]
 resolver = "3"
 
 [workspace.package]
