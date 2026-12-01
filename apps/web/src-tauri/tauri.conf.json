@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "18h40 games",
   "mainBinaryName": "18h40-games",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "games.18h40.desktop",
   "build": {
     "beforeBuildCommand": "pnpm build",
