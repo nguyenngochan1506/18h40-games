@@ -144,6 +144,8 @@ export default function Board(props: GameBoardProps) {
   const [state, setState] = useState(() => (first?.reset ? receiveFrame(initialWerewolfState, first) : initialWerewolfState));
   const seen = useRef<number | null>(first?.reset ? first.id : null);
   const frame = sync.frames[0];
+  const stageRef = useRef<HTMLDivElement>(null);
+  const centerRef = useRef<HTMLDivElement>(null);
 
   const [hideMyCard, setHideMyCard] = useState(false);
   const [showDeckModal, setShowDeckModal] = useState(false);
@@ -181,6 +183,27 @@ export default function Board(props: GameBoardProps) {
     setAlphaInfect(false);
     setWitchHeal(false);
   }, [resetKey]);
+
+  const hasGame = Boolean(game);
+  useEffect(() => {
+    if (!hasGame) return;
+    const stage = stageRef.current;
+    const center = centerRef.current;
+    if (!stage || !center) return;
+
+    const updateCenterBottom = () => {
+      stage.style.setProperty('--ww-center-bottom', `${center.offsetTop + center.offsetHeight}px`);
+    };
+
+    updateCenterBottom();
+    window.addEventListener('resize', updateCenterBottom);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateCenterBottom) : null;
+    observer?.observe(center);
+    return () => {
+      window.removeEventListener('resize', updateCenterBottom);
+      observer?.disconnect();
+    };
+  }, [hasGame]);
 
   if (!game) {
     return (
@@ -553,13 +576,13 @@ export default function Board(props: GameBoardProps) {
 
       {/* Full-bleed Campfire Clearing Stage */}
       <main className="ww-village" aria-label="Bãi lửa trại Ma Sói">
-        <div className="ww-table-stage">
+        <div ref={stageRef} className="ww-table-stage">
           <img className="ww-table-backdrop" src={campfireBackdrop(isNight)} alt="" aria-hidden="true" />
           <div className="ww-table-atmosphere" aria-hidden="true" />
           <div className="ww-campfire-glow" aria-hidden="true" />
 
           {/* Upper-Center Phase + Action Controls (keeps central campfire visible) */}
-          <div className="ww-table-center">
+          <div ref={centerRef} className="ww-table-center">
             <div className="ww-phase-pill">
               <span className="ww-phase-icon" aria-hidden="true">
                 {isOver ? '★' : isHunterShot ? '⚔' : isNight ? '☾' : '☀'}

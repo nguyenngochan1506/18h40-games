@@ -17,6 +17,8 @@ type Scenario = {
   height: number;
   spectators?: number;
   speakers?: string[];
+  mode?: 'day_vote' | 'witch';
+  mobile?: boolean;
 };
 
 type SeatTarget = { id: number; x: number; y: number; selectable: boolean; inView: boolean };
@@ -47,15 +49,16 @@ function build(s) {
     code: 'WOLF1', game: 'werewolf', settings: { game: 'werewolf', payload: { roles: deck, reveal_role_on_death: true } },
     phase: 'playing', host: 'm0', you: 'm0', min_players: 5, max_players: 16, members,
   };
+  const isWitch = s.mode === 'witch';
   const view = {
-    you: 0, your_role: 'seer', your_team: 'village', is_wolf_pack: false, known_wolves: [], lover: null, cupid_lovers: null,
-    seer_history: [{ night: 1, target: 1, is_wolf: false }], sorcerer_history: [], wolf_votes: [], witch_victim: null,
-    witch_heal_available: false, witch_poison_available: false, alpha_infect_available: false, bodyguard_last_protected: null,
-    active_night_step: null, can_act: true,
+    you: 0, your_role: isWitch ? 'witch' : 'seer', your_team: 'village', is_wolf_pack: false, known_wolves: [], lover: null, cupid_lovers: null,
+    seer_history: isWitch ? [] : [{ night: 1, target: 1, is_wolf: false }], sorcerer_history: [], wolf_votes: [], witch_victim: isWitch ? 2 : null,
+    witch_heal_available: isWitch, witch_poison_available: isWitch, alpha_infect_available: false, bodyguard_last_protected: null,
+    active_night_step: isWitch ? 'witch' : null, can_act: true,
     table: {
       players: seats.map(seat => ({ id: seat.player_id, alive: true, role: null, death_cause: null, day_vote: null, is_revealed_prince: false, is_revealed_mayor: false })),
-      phase: { kind: 'day_vote', day: 1 }, day_number: 1, role_counts: deck, reveal_role_on_death: true,
-      winner: null, winning_players: [], awaited_count: s.players,
+      phase: isWitch ? { kind: 'night', night: 1 } : { kind: 'day_vote', day: 1 }, day_number: 1, role_counts: deck, reveal_role_on_death: true,
+      winner: null, winning_players: [], awaited_count: isWitch ? 1 : s.players,
     },
   };
   const sync = receiveGameState(initialGameState, {
@@ -257,12 +260,29 @@ test('Mọi ghế có thể chọn đều bấm được ở tâm nút, không b
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value as T;
   };
-  const setViewport = (width: number, height: number) =>
-    page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  const setViewport = async (width: number, height: number, mobile = false) => {
+    await page('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: mobile ? 2 : 1,
+      mobile,
+    });
+    await page('Emulation.setTouchEmulationEnabled', { enabled: mobile });
+  };
   const click = async (x: number, y: number) => {
     await page('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     await page('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
     await page('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  };
+  const tap = async (x: number, y: number) => {
+    await page('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x, y, id: 1 }],
+    });
+    await page('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
   };
   const selectedSeat = () => evaluate<number | null>(
     `(() => { const card = document.querySelector('.ww-seat-card.is-selected'); return card ? Number(card.dataset.seatId) : null; })()`,
@@ -282,31 +302,53 @@ test('Mọi ghế có thể chọn đều bấm được ở tâm nút, không b
   for (const [width, height] of viewports) {
     for (const players of [5, 7, 10, 14, 16]) scenarios.push({ players, width, height, spectators: players === 16 ? 4 : 0 });
   }
+  scenarios.push({ players: 16, width: 1024, height: 480, spectators: 2, mode: 'witch' });
+  scenarios.push({ players: 11, width: 375, height: 812, mobile: true });
+  scenarios.push({ players: 16, width: 375, height: 812, mobile: true });
 
   const failures: string[] = [];
   for (const scenario of scenarios) {
-    const label = `${scenario.players} người @ ${scenario.width}×${scenario.height}`;
-    await setViewport(scenario.width, scenario.height);
+    const label = `${scenario.players} người @ ${scenario.width}×${scenario.height}${scenario.mode === 'witch' ? ' (Phù Thủy)' : ''}${scenario.mobile ? ' (chạm)' : ''}`;
+    await setViewport(scenario.width, scenario.height, Boolean(scenario.mobile));
     await render(scenario);
     const seats = await evaluate<SeatTarget[]>(COLLECT_SEATS);
     assert.equal(seats.length, scenario.players, label);
     for (const seat of seats) {
+      if (scenario.mode === 'witch' && seat.id === 0) continue;
       if (!seat.selectable) {
         failures.push(`${label}: ghế #${seat.id} không ở trạng thái chọn được`);
         continue;
       }
-      if (!seat.inView) failures.push(`${label}: ghế #${seat.id} tràn ra ngoài khung nhìn`);
-      await click(seat.x, seat.y);
+      if (!scenario.mobile && !seat.inView) failures.push(`${label}: ghế #${seat.id} tràn ra ngoài khung nhìn`);
+      let targetX = seat.x;
+      let targetY = seat.y;
+      if (scenario.mobile) {
+        const scrolled = await evaluate<{ x: number; y: number }>(`(() => {
+          const card = document.querySelector('.ww-seat-card[data-seat-id="${seat.id}"]');
+          card.scrollIntoView({ block: 'center', inline: 'nearest' });
+          const r = card.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })()`);
+        targetX = scrolled.x;
+        targetY = scrolled.y;
+        await tap(targetX, targetY);
+      } else {
+        await click(targetX, targetY);
+      }
       const picked = await selectedSeat();
       if (picked !== seat.id) {
-        const blocker = await evaluate<string>(describeAt(seat.x, seat.y));
-        failures.push(`${label}: bấm tâm ghế #${seat.id} (${Math.round(seat.x)}, ${Math.round(seat.y)}) trúng ${blocker}`);
+        const blocker = await evaluate<string>(describeAt(targetX, targetY));
+        failures.push(`${label}: ${scenario.mobile ? 'chạm' : 'bấm'} tâm ghế #${seat.id} (${Math.round(targetX)}, ${Math.round(targetY)}) trúng ${blocker} (chọn #${picked})`);
         await render(scenario);
         continue;
       }
-      await click(seat.x, seat.y);
+      if (scenario.mobile) {
+        await tap(targetX, targetY);
+      } else {
+        await click(targetX, targetY);
+      }
       if ((await selectedSeat()) !== null) {
-        failures.push(`${label}: bấm lại ghế #${seat.id} không bỏ chọn được`);
+        failures.push(`${label}: ${scenario.mobile ? 'chạm' : 'bấm'} lại ghế #${seat.id} không bỏ chọn được`);
         await render(scenario);
       }
     }

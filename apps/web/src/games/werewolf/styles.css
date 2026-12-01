@@ -701,7 +701,10 @@
 /* Villagers Seated on the Ground Around the Campfire (fits inside HUD-safe arena) */
 .game-werewolf .ww-seats-arena {
   position: absolute;
-  top: var(--ww-arena-top);
+  top: max(
+    var(--ww-arena-top),
+    calc((var(--ww-center-bottom, 0px) + 12px - 0.34 * (100svh - var(--ww-arena-bottom))) / 0.66)
+  );
   bottom: var(--ww-arena-bottom);
   left: var(--ww-arena-left);
   right: var(--ww-arena-right);
@@ -1941,6 +1944,65 @@
   }
 }
 
+/* Very Short Desktop Viewports (e.g. 1024x480): keep Witch/multi-control bar compact above seat #9 */
+@media (min-width: 961px) and (max-height: 540px) {
+  .game-werewolf.ww-board {
+    --ww-bottom-hud-h: 92px;
+    --ww-arena-top: 46px;
+    --ww-arena-bottom: calc(var(--ww-bottom-hud-h) + 8px);
+  }
+
+  .game-werewolf .ww-seats-arena {
+    width: min(calc(100% - var(--ww-arena-left) - var(--ww-arena-right)), 1360px);
+  }
+
+  .game-werewolf .ww-members {
+    top: 46px;
+    max-height: calc(100svh - var(--ww-bottom-hud-h) - 58px);
+  }
+
+  .game-werewolf .ww-table-center {
+    top: 44px;
+    width: min(72cqi, 680px);
+    padding: 4px 10px;
+    gap: 3px;
+  }
+
+  .game-werewolf .ww-phase-icon {
+    width: 24px;
+    height: 24px;
+    font-size: 0.85rem;
+  }
+
+  .game-werewolf .ww-phase-heading {
+    font-size: 0.82rem;
+  }
+
+  .game-werewolf .ww-action-bar {
+    gap: 4px;
+    font-size: 0.74rem;
+    line-height: 1.25;
+  }
+
+  .game-werewolf .ww-table-center .ww-btn {
+    min-height: 28px;
+    padding: 3px 9px;
+    font-size: 0.74rem;
+  }
+
+  .game-werewolf .ww-inline-check {
+    font-size: 0.74rem;
+  }
+
+  .game-werewolf .ww-my-card-col .ww-card-sm {
+    width: 52px;
+  }
+
+  .game-werewolf .ww-secret-summary {
+    display: none;
+  }
+}
+
 /* Narrow / Mobile Responsive Layout */
 @media (max-width: 960px) {
   .game-werewolf.ww-board {
@@ -1984,30 +2046,60 @@
   .game-werewolf .ww-table-stage {
     width: 100%;
     height: auto;
-    aspect-ratio: 16 / 10;
-    min-height: 440px;
+    min-height: 0;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: visible;
     border-radius: 12px;
   }
 
-  .game-werewolf .ww-seats-arena {
-    inset: 0;
-    left: 0;
-    right: 0;
+  .game-werewolf .ww-table-center {
+    position: relative;
+    left: auto;
+    top: auto;
     transform: none;
     width: 100%;
+    padding: 8px 10px;
+  }
+
+  .game-werewolf .ww-seats-arena {
+    position: relative;
+    inset: auto;
+    width: 100%;
     margin-inline: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    pointer-events: auto;
   }
 
-  .game-werewolf .ww-table-center {
-    top: 10px;
-    width: min(92%, 340px);
-    padding: 7px 10px;
+  .game-werewolf .ww-seat-slot,
+  .game-werewolf .ww-seat-slot.ww-seat-far,
+  .game-werewolf .ww-seat-slot.ww-seat-mid,
+  .game-werewolf .ww-seat-slot.ww-seat-near {
+    position: relative;
+    left: auto;
+    top: auto;
+    height: auto;
+    transform: none;
+    z-index: 1;
+    align-items: stretch;
   }
 
-  .game-werewolf .ww-seat-card {
-    min-width: 96px;
-    max-width: 124px;
-    padding: 4px 6px;
+  .game-werewolf .ww-seat-actor-wrap {
+    height: 44px;
+    margin: 0 auto;
+  }
+
+  .game-werewolf .ww-seat-card,
+  .game-werewolf.ww-many-seats .ww-seat-card {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    margin-top: -6px;
+    padding: 6px 8px;
   }
 
   .game-werewolf .ww-bottom-hud {
