@@ -8,8 +8,11 @@ import { PROTOCOL_VERSION } from '../../generated/protocol.ts';
 import type { GameAction, GameSettings, RoomView, WerewolfPlayerView } from '../../generated/protocol.ts';
 import { initialGameState, receiveGameState } from '../../shared/gameSync.ts';
 import { deckBalance, deckError, deckTotal, ROLE_ORDER, ROLES, standardRoleDeck } from './roles.ts';
+import { buildCinematicsFromEvents, mergeCinematicQueue } from './cinematic.ts';
 
 const dom = new Window({ url: 'http://localhost/' });
+// Drive Motion's JS animation path instead of Happy DOM's incomplete WAAPI implementation.
+Reflect.deleteProperty(dom.Element.prototype, 'animate');
 const previous = Object.getOwnPropertyDescriptors(globalThis);
 const globals = {
   window: dom,
@@ -779,4 +782,211 @@ test('Board displays death animation/callout, day-vote waiting status, and hunte
   const hunterSeat = container.querySelector('.ww-seat-card[data-seat-id="3"]')!;
   assert.ok(hunterSeat.classList.contains('is-active-turn'));
   assert.ok(hunterSeat.textContent?.includes('Đang ngắm bắn'));
+});
+
+test('cinematic queue orders multi-death dawn, hunter draw, and lets hunter shot interrupt draw', () => {
+  const dawnItems = buildCinematicsFromEvents(
+    5,
+    [
+      { type: 'player_died', player: 1, cause: 'werewolf_attack', revealed_role: 'villager' },
+      { type: 'player_died', player: 2, cause: 'witch_poison', revealed_role: 'hunter' },
+      { type: 'hunter_triggered', hunter: 2 },
+    ],
+    null,
+  );
+  assert.equal(dawnItems.length, 3);
+  assert.equal(dawnItems[0].kind, 'death');
+  assert.equal(dawnItems[0].kind === 'death' && dawnItems[0].cause, 'werewolf_attack');
+  assert.equal(dawnItems[1].kind, 'death');
+  assert.equal(dawnItems[1].kind === 'death' && dawnItems[1].cause, 'witch_poison');
+  assert.equal(dawnItems[2].kind, 'hunter_draw');
+  assert.equal(dawnItems[2].kind === 'hunter_draw' && dawnItems[2].hunterId, 2);
+
+  // If Hunter fires while hunter_draw is still queued, hunter_draw is dropped so gunshot plays immediately.
+  const shotItems = buildCinematicsFromEvents(
+    6,
+    [{ type: 'player_died', player: 4, cause: 'hunter_shot', revealed_role: 'werewolf' }],
+    2,
+  );
+  assert.equal(shotItems.length, 1);
+  assert.equal(shotItems[0].kind, 'hunter_shoot');
+  if (shotItems[0].kind === 'hunter_shoot') {
+    assert.equal(shotItems[0].hunterId, 2);
+    assert.equal(shotItems[0].targetId, 4);
+    assert.equal(shotItems[0].revealedRole, 'werewolf');
+  }
+  const merged = mergeCinematicQueue([dawnItems[2]], shotItems);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].kind, 'hunter_shoot');
+});
+
+test('Board plays center werewolf bite, witch poison, hunter gun draw, and hunter shoot cinematics', async t => {
+  const startView = makePlayerView({
+    your_role: 'villager',
+    active_night_step: null,
+    can_act: false,
+    table: {
+      ...makePlayerView().table,
+      phase: { kind: 'night', night: 1 },
+    },
+  });
+
+  async function mountFresh() {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    let sync = receiveGameState(initialGameState, {
+      v: PROTOCOL_VERSION,
+      type: 'game_started',
+      seq: 0,
+      seats: SEATS,
+      view: { game: 'werewolf', payload: { perspective: 'player', view: startView } },
+    });
+    const renderBoard = async () => {
+      await act(async () => {
+        root.render(createElement(client.Board, {
+          room: BASE_ROOM,
+          sync,
+          disabled: false,
+          pending: false,
+          requestVersion: 0,
+          actionError: null,
+          actionErrorCode: null,
+          fxEnabled: true,
+          roomMenu: null,
+          consume: (id: number) => {
+            sync = { ...sync, frames: sync.frames.filter(f => f.id > id) };
+          },
+          sendAction() {},
+          endGame() {},
+          hostSkip() {},
+          leaveRoom() {},
+        }));
+      });
+    };
+    const pushUpdate = async (
+      seq: number,
+      events: Parameters<typeof buildCinematicsFromEvents>[1],
+      view: WerewolfPlayerView,
+    ) => {
+      sync = receiveGameState(sync, {
+        v: PROTOCOL_VERSION,
+        type: 'game_update',
+        seq,
+        update: {
+          game: 'werewolf',
+          events: [...events],
+          view: { perspective: 'player', view },
+        },
+      });
+      await renderBoard();
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+    };
+    await renderBoard();
+    await renderBoard();
+    return {
+      container,
+      pushUpdate,
+      cleanup: async () => {
+        await act(() => root.unmount());
+        container.remove();
+      },
+    };
+  }
+
+  // 1) Werewolf bite death brings seat 1 to center with wolf jaws & claw FX.
+  const biteBoard = await mountFresh();
+  t.after(biteBoard.cleanup);
+  await biteBoard.pushUpdate(
+    1,
+    [{ type: 'player_died', player: 1, cause: 'werewolf_attack', revealed_role: 'villager' }],
+    {
+      ...startView,
+      table: {
+        ...startView.table,
+        phase: { kind: 'day_vote', day: 1 },
+        players: startView.table.players.map(p =>
+          p.id === 1 ? { ...p, alive: false, death_cause: 'werewolf_attack', role: 'villager' } : p,
+        ),
+      },
+    },
+  );
+  const biteStage = biteBoard.container.querySelector('.ww-cin-stage[data-cinematic-kind="death"][data-cinematic-cause="werewolf_attack"]');
+  assert.ok(biteStage, 'Center werewolf bite cinematic must mount');
+  assert.ok(biteStage.querySelector('.ww-cin-wolf-fx'), 'Wolf jaws and claw FX must render');
+  assert.ok(biteStage.textContent?.includes('Bình bị Ma Sói cắn chết'));
+  assert.ok(
+    biteBoard.container.querySelector('.ww-seat-card[data-seat-id="1"]')?.closest('.ww-seat-slot')?.classList.contains('is-center-spotlight'),
+    'Victim seat must be marked as spotlighted while in center',
+  );
+
+  // 2) Witch poison death brings seat 2 to center with flying poison flask & shatter FX.
+  const poisonBoard = await mountFresh();
+  t.after(poisonBoard.cleanup);
+  await poisonBoard.pushUpdate(
+    1,
+    [{ type: 'player_died', player: 2, cause: 'witch_poison', revealed_role: 'seer' }],
+    {
+      ...startView,
+      table: {
+        ...startView.table,
+        phase: { kind: 'day_vote', day: 2 },
+        players: startView.table.players.map(p =>
+          p.id === 2 ? { ...p, alive: false, death_cause: 'witch_poison', role: 'seer' } : p,
+        ),
+      },
+    },
+  );
+  const poisonStage = poisonBoard.container.querySelector('.ww-cin-stage[data-cinematic-kind="death"][data-cinematic-cause="witch_poison"]');
+  assert.ok(poisonStage, 'Center witch poison cinematic must mount');
+  assert.ok(poisonStage.querySelector('.ww-cin-flask-svg'), 'Flying witch poison flask must render');
+  assert.ok(poisonStage.textContent?.includes('Chi trúng độc của Phù Thủy'));
+
+  // 3) Hunter dies & pulls out gun (hunter_draw), then selects seat 4 and shoots (hunter_shoot).
+  const hunterBoard = await mountFresh();
+  t.after(hunterBoard.cleanup);
+  const hunterTriggeredView: WerewolfPlayerView = {
+    ...startView,
+    table: {
+      ...startView.table,
+      phase: { kind: 'hunter_shot', hunter: 3 },
+      awaited_count: 1,
+      players: startView.table.players.map(p =>
+        p.id === 3 ? { ...p, alive: false, death_cause: 'werewolf_attack', role: 'hunter' } : p,
+      ),
+    },
+  };
+  await hunterBoard.pushUpdate(1, [{ type: 'hunter_triggered', hunter: 3 }], hunterTriggeredView);
+
+  const drawStage = hunterBoard.container.querySelector('.ww-cin-stage[data-cinematic-kind="hunter_draw"]');
+  assert.ok(drawStage, 'Hunter gun-draw cinematic must render in center');
+  assert.ok(drawStage.querySelector('.ww-cin-gun-draw-wrap'), 'Hunter gun draw SVG must render');
+  assert.ok(drawStage.textContent?.includes('Thợ Săn Dũng rút súng'));
+  assert.ok(
+    hunterBoard.container.querySelector('.ww-seat-card[data-seat-id="3"]')?.closest('.ww-seat-slot')?.querySelector('.ww-seat-hunter-gun'),
+    'Hunter seat must show drawn gun while aiming',
+  );
+
+  await hunterBoard.pushUpdate(
+    2,
+    [{ type: 'player_died', player: 4, cause: 'hunter_shot', revealed_role: 'werewolf' }],
+    {
+      ...hunterTriggeredView,
+      table: {
+        ...hunterTriggeredView.table,
+        phase: { kind: 'day_vote', day: 2 },
+        players: hunterTriggeredView.table.players.map(p =>
+          p.id === 4 ? { ...p, alive: false, death_cause: 'hunter_shot', role: 'werewolf' } : p,
+        ),
+      },
+    },
+  );
+
+  const shootStage = hunterBoard.container.querySelector('.ww-cin-stage[data-cinematic-kind="hunter_shoot"]');
+  assert.ok(shootStage, 'Hunter shoot cinematic must replace draw and render in center');
+  assert.ok(shootStage.querySelector('.ww-cin-gun-fire-wrap'), 'Firing gun must render');
+  assert.ok(shootStage.querySelector('.ww-cin-bullet-slug'), 'Flying bullet must render');
+  assert.ok(shootStage.querySelector('.ww-cin-bullet-impact'), 'Bullet impact burst must render');
+  assert.ok(shootStage.textContent?.includes('Thợ Săn Dũng bắn hạ Em'));
+  assert.ok(shootStage.textContent?.includes('Ma Sói'));
 });
