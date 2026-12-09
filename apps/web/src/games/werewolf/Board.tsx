@@ -12,7 +12,10 @@ import type {
 import type { GameBoardProps } from '../types.ts';
 import MemberList from '../../shared/MemberList.tsx';
 import VoiceIcon from '../../shared/VoiceIcon.tsx';
+import DeathCinematic, { HuntingGunSvg } from './DeathCinematic.tsx';
 import RoleCard from './RoleCard.tsx';
+import { buildCinematicsFromEvents, mergeCinematicQueue } from './cinematic.ts';
+import type { WerewolfCinematicItem } from './cinematic.ts';
 import { ROLE_ORDER, ROLES, teamLabel } from './roles.ts';
 import {
   deathCauseLabel,
@@ -176,6 +179,8 @@ export default function Board(props: GameBoardProps) {
   const [recentActors, setRecentActors] = useState<Record<number, SeatCallout>>({});
   const [recentTargets, setRecentTargets] = useState<Record<number, SeatCallout>>({});
   const [phaseBanner, setPhaseBanner] = useState<PhaseBanner | null>(null);
+  const [cinematicQueue, setCinematicQueue] = useState<WerewolfCinematicItem[]>([]);
+  const lastHunterRef = useRef<WerewolfPlayerId | null>(null);
   const fxTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
@@ -206,6 +211,29 @@ export default function Board(props: GameBoardProps) {
     setAlphaInfect(false);
     setWitchHeal(false);
   }, [resetKey]);
+
+  useEffect(() => {
+    setCinematicQueue([]);
+    lastHunterRef.current = null;
+  }, [state.epoch]);
+
+  const currentPhase = game ? selectSpectatorView(game.view).phase : null;
+  useEffect(() => {
+    if (currentPhase?.kind === 'hunter_shot') {
+      lastHunterRef.current = currentPhase.hunter;
+    }
+  }, [currentPhase]);
+
+  const activeCinematic = props.fxEnabled ? (cinematicQueue[0] ?? null) : null;
+  const activeCinematicId = activeCinematic?.id ?? null;
+  const activeCinematicDuration = activeCinematic?.durationMs ?? 0;
+  useEffect(() => {
+    if (!activeCinematicId) return;
+    const timer = window.setTimeout(() => {
+      setCinematicQueue(prev => (prev[0]?.id === activeCinematicId ? prev.slice(1) : prev));
+    }, activeCinematicDuration);
+    return () => window.clearTimeout(timer);
+  }, [activeCinematicId, activeCinematicDuration]);
 
   useEffect(() => () => {
     for (const timer of fxTimersRef.current) window.clearTimeout(timer);
@@ -282,8 +310,9 @@ export default function Board(props: GameBoardProps) {
           banner = { id: seq, text: `${seatName(seats, event.player)} là Hoàng Tử — miễn án treo cổ!`, tone: 'day' };
           break;
         case 'hunter_triggered':
-          actors[event.hunter] = { seq, text: '⚔ Giương nỏ!', tone: 'hunter' };
-          banner = { id: seq, text: `Thợ Săn ${seatName(seats, event.hunter)} đang chọn mục tiêu kéo theo!`, tone: 'danger' };
+          lastHunterRef.current = event.hunter;
+          actors[event.hunter] = { seq, text: '🔫 Rút súng!', tone: 'hunter' };
+          banner = { id: seq, text: `Thợ Săn ${seatName(seats, event.hunter)} rút súng chọn mục tiêu kéo theo!`, tone: 'danger' };
           break;
         case 'night_started':
           banner = { id: seq, text: `Đêm ${event.night} buông xuống`, tone: 'night' };
@@ -316,6 +345,17 @@ export default function Board(props: GameBoardProps) {
       setRecentTargets(prev => ({ ...prev, ...targets }));
       const t = window.setTimeout(() => setRecentTargets(prev => pruneSeq(prev, seq)), 1800);
       fxTimersRef.current.push(t);
+    }
+    if (props.fxEnabled) {
+      const tableView = selectSpectatorView(latestGame.view);
+      const fallbackHunter =
+        tableView.phase.kind === 'hunter_shot'
+          ? tableView.phase.hunter
+          : (lastHunterRef.current ?? tableView.players.find(p => p.role === 'hunter')?.id ?? null);
+      const incomingCinematics = buildCinematicsFromEvents(seq, events, fallbackHunter);
+      if (incomingCinematics.length > 0) {
+        setCinematicQueue(prev => mergeCinematicQueue(prev, incomingCinematics));
+      }
     }
     if (banner && props.fxEnabled) {
       setPhaseBanner(banner);
@@ -746,7 +786,7 @@ export default function Board(props: GameBoardProps) {
           </div>
 
           <AnimatePresence>
-            {props.fxEnabled && phaseBanner && (
+            {props.fxEnabled && phaseBanner && !activeCinematic && (
               <motion.div
                 key={phaseBanner.id}
                 className={`ww-fx-banner ww-fx-banner-${phaseBanner.tone}`}
@@ -760,6 +800,17 @@ export default function Board(props: GameBoardProps) {
               </motion.div>
             )}
           </AnimatePresence>
+
+          {props.fxEnabled && (
+            <DeathCinematic
+              item={activeCinematic}
+              seats={seats}
+              getPose={playerId => {
+                const idx = table.players.findIndex(p => p.id === playerId);
+                return idx >= 0 ? tableSeatPose(idx, table.players.length, viewerIndex) : null;
+              }}
+            />
+          )}
 
           {/* Villagers Seated on the Ground Around the Campfire */}
           <div className="ww-seats-arena" aria-label="Danh sách người chơi quanh đống lửa">
@@ -785,6 +836,13 @@ export default function Board(props: GameBoardProps) {
               const isMyTurnSeat = Boolean(canAct && isMe && !isOver);
               const isHunterTurnSeat = table.phase.kind === 'hunter_shot' && table.phase.hunter === seat.id;
               const isActiveTurn = isMyTurnSeat || isHunterTurnSeat;
+              const isSpotlighted = Boolean(
+                activeCinematic &&
+                  ((activeCinematic.kind === 'death' && activeCinematic.playerId === seat.id) ||
+                    (activeCinematic.kind === 'hunter_draw' && activeCinematic.hunterId === seat.id) ||
+                    (activeCinematic.kind === 'hunter_shoot' &&
+                      (activeCinematic.targetId === seat.id || activeCinematic.hunterId === seat.id))),
+              );
               const isWaitingDayVote = table.phase.kind === 'day_vote' && seat.alive && seat.day_vote === null && !isOver;
               const deathFx = recentDeaths[seat.id];
               const actorFx = recentActors[seat.id];
@@ -811,6 +869,7 @@ export default function Board(props: GameBoardProps) {
                     isSpeaking ? 'is-speaking' : '',
                     isActiveTurn ? 'is-active-turn' : '',
                     isHunterTurnSeat ? 'is-hunter-acting' : '',
+                    isSpotlighted ? 'is-center-spotlight' : '',
                     deathFx ? 'is-just-died' : '',
                     actorFx ? 'is-acting-fx' : '',
                     targetFx ? 'is-targeted-fx' : '',
@@ -843,6 +902,16 @@ export default function Board(props: GameBoardProps) {
                     aria-hidden="true"
                   >
                     <img className="ww-seat-actor" src={actorSrc} alt="" decoding="async" />
+                    {isHunterTurnSeat && (
+                      <motion.span
+                        className="ww-seat-hunter-gun"
+                        initial={{ opacity: 0, y: 12, rotate: 32, scale: 0.65 }}
+                        animate={{ opacity: 1, y: 0, rotate: -6, scale: 1 }}
+                        transition={{ type: 'spring', stiffness: 260, damping: 18 }}
+                      >
+                        <HuntingGunSvg />
+                      </motion.span>
+                    )}
                   </div>
 
                   <button
@@ -889,7 +958,7 @@ export default function Board(props: GameBoardProps) {
 
                     <div className="ww-seat-badges">
                       {isHunterTurnSeat ? (
-                        <span className="ww-mini-badge ww-mini-hunter-turn">⚔ Đang ngắm bắn</span>
+                        <span className="ww-mini-badge ww-mini-hunter-turn">🔫 Đang ngắm bắn</span>
                       ) : isMyTurnSeat ? (
                         <span className="ww-mini-badge ww-mini-my-turn">● Lượt của bạn</span>
                       ) : null}

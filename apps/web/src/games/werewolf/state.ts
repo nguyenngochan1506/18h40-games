@@ -152,7 +152,7 @@ function formatEvent(event: WerewolfEventKind, seats: GameSeat[]): { text: strin
     case 'day_no_lynch':
       return { text: `Ngày ${event.day} kết thúc — không ai bị treo cổ.`, tone: 'day' };
     case 'hunter_triggered':
-      return { text: `Thợ Săn ${seatName(seats, event.hunter)} đang giương nỏ kéo theo một người!`, tone: 'danger' };
+      return { text: `Thợ Săn ${seatName(seats, event.hunter)} rút súng kéo theo một người!`, tone: 'danger' };
     case 'game_over':
       return { text: winnerLabel(event.winner), tone: 'victory' };
   }

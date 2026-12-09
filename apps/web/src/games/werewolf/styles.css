@@ -1146,6 +1146,571 @@
   color: #d1fae5;
 }
 
+/* Dim seat actor subtly while they step into the center cinematic spotlight */
+.game-werewolf .ww-seat-slot.is-center-spotlight .ww-seat-actor-wrap {
+  opacity: 0.26;
+  transition: opacity 0.25s ease;
+}
+
+/* Small gun held on the Hunter's seat while picking a revenge target */
+.game-werewolf .ww-seat-hunter-gun {
+  position: absolute;
+  right: -28%;
+  top: 34%;
+  width: 78%;
+  z-index: 4;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.72)) drop-shadow(0 0 8px rgba(255, 92, 108, 0.65));
+}
+
+.game-werewolf .ww-seat-hunter-gun .ww-cin-gun-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Center-Stage Death & Hunter Cinematics (strictly non-blocking pointer-events: none) */
+.game-werewolf .ww-cinematic-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  padding: 96px 16px 128px;
+  overflow: hidden;
+}
+
+.game-werewolf .ww-cin-stage {
+  grid-area: 1 / 1;
+  position: relative;
+  width: min(520px, 92vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.game-werewolf .ww-cin-spotlight {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: min(360px, 82vw);
+  height: 260px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  filter: blur(8px);
+  z-index: -1;
+}
+
+.game-werewolf .ww-cin-spotlight-werewolf_attack {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(220, 38, 38, 0.46) 0%,
+    rgba(127, 29, 29, 0.24) 48%,
+    rgba(10, 8, 16, 0) 76%
+  );
+}
+
+.game-werewolf .ww-cin-spotlight-witch_poison {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(132, 204, 22, 0.36) 0%,
+    rgba(126, 34, 206, 0.34) 44%,
+    rgba(12, 8, 22, 0) 76%
+  );
+}
+
+.game-werewolf .ww-cin-spotlight-village_lynch {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(245, 158, 11, 0.38) 0%,
+    rgba(185, 28, 28, 0.24) 48%,
+    rgba(12, 10, 14, 0) 76%
+  );
+}
+
+.game-werewolf .ww-cin-spotlight-lover_heartbreak {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(244, 63, 94, 0.44) 0%,
+    rgba(159, 18, 57, 0.24) 48%,
+    rgba(16, 8, 18, 0) 76%
+  );
+}
+
+.game-werewolf .ww-cin-spotlight-hunter {
+  width: min(460px, 90vw);
+  background: radial-gradient(
+    ellipse at center,
+    rgba(249, 115, 22, 0.38) 0%,
+    rgba(220, 38, 38, 0.28) 46%,
+    rgba(12, 8, 14, 0) 76%
+  );
+}
+
+.game-werewolf .ww-cin-flash {
+  position: absolute;
+  inset: -70px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.game-werewolf .ww-cin-flash-werewolf_attack,
+.game-werewolf .ww-cin-flash-village_lynch,
+.game-werewolf .ww-cin-flash-lover_heartbreak {
+  background: radial-gradient(circle, rgba(239, 68, 68, 0.52) 0%, rgba(239, 68, 68, 0) 68%);
+}
+
+.game-werewolf .ww-cin-flash-witch_poison {
+  background: radial-gradient(circle, rgba(163, 230, 53, 0.5) 0%, rgba(147, 51, 234, 0.22) 42%, rgba(147, 51, 234, 0) 70%);
+}
+
+.game-werewolf .ww-cin-flash-hunter {
+  background: radial-gradient(circle, rgba(253, 224, 71, 0.56) 0%, rgba(239, 68, 68, 0.26) 44%, rgba(239, 68, 68, 0) 72%);
+}
+
+.game-werewolf .ww-cin-actor-flight {
+  position: relative;
+  width: 176px;
+  height: 204px;
+  display: grid;
+  place-items: center;
+}
+
+.game-werewolf .ww-cin-victim-figure {
+  position: relative;
+  width: 146px;
+  height: 190px;
+  display: grid;
+  place-items: center;
+}
+
+.game-werewolf .ww-cin-actor-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.game-werewolf .ww-cin-actor-alive {
+  filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.72));
+}
+
+.game-werewolf .ww-cin-actor-ghost {
+  filter: drop-shadow(0 0 18px rgba(145, 224, 232, 0.78)) drop-shadow(0 8px 16px rgba(0, 0, 0, 0.6));
+}
+
+.game-werewolf .ww-cin-fx-layer {
+  position: absolute;
+  inset: -34px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Werewolf Bite FX */
+.game-werewolf .ww-cin-wolf-eyes {
+  position: absolute;
+  top: -16px;
+  width: 150px;
+  height: 40px;
+  filter: drop-shadow(0 0 12px rgba(255, 45, 68, 0.95));
+}
+
+.game-werewolf .ww-cin-wolf-jaw {
+  position: absolute;
+  width: 196px;
+  height: 82px;
+  filter: drop-shadow(0 4px 12px rgba(127, 29, 29, 0.9));
+}
+
+.game-werewolf .ww-cin-wolf-jaw-top {
+  top: 26px;
+}
+
+.game-werewolf .ww-cin-wolf-jaw-bottom {
+  bottom: 28px;
+}
+
+.game-werewolf .ww-cin-claw-svg {
+  position: absolute;
+  width: 210px;
+  height: 210px;
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.95));
+}
+
+.game-werewolf .ww-cin-droplet {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.game-werewolf .ww-cin-droplet-blood {
+  background: radial-gradient(circle at 30% 30%, #fda4af, #dc2626 65%, #7f1d1d);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.85);
+}
+
+.game-werewolf .ww-cin-droplet-spark {
+  width: 9px;
+  height: 9px;
+  background: radial-gradient(circle, #fef08a 0%, #f97316 60%, #dc2626 100%);
+  box-shadow: 0 0 12px rgba(251, 146, 60, 0.95);
+}
+
+/* Witch Poison Flask FX */
+.game-werewolf .ww-cin-flask-svg {
+  position: absolute;
+  width: 78px;
+  height: 90px;
+  filter: drop-shadow(0 0 16px rgba(163, 230, 53, 0.85)) drop-shadow(0 6px 12px rgba(0, 0, 0, 0.65));
+}
+
+.game-werewolf .ww-cin-poison-splash {
+  position: absolute;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  border: 5px solid #a3e635;
+  background: radial-gradient(circle, rgba(163, 230, 53, 0.5) 0%, rgba(147, 51, 234, 0.32) 55%, rgba(147, 51, 234, 0) 76%);
+  box-shadow: 0 0 28px rgba(163, 230, 53, 0.85), inset 0 0 20px rgba(147, 51, 234, 0.7);
+}
+
+.game-werewolf .ww-cin-glass-shard {
+  position: absolute;
+  width: 13px;
+  height: 8px;
+  background: linear-gradient(135deg, #f5f3ff, #c084fc);
+  clip-path: polygon(0 40%, 60% 0, 100% 60%, 30% 100%);
+  box-shadow: 0 0 8px rgba(216, 180, 254, 0.9);
+}
+
+.game-werewolf .ww-cin-poison-bubble {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #ecfccb, #84cc16 58%, #6b21a8 100%);
+  border: 1.5px solid rgba(236, 252, 203, 0.8);
+  box-shadow: 0 0 12px rgba(132, 204, 22, 0.85);
+}
+
+.game-werewolf .ww-cin-poison-skull {
+  position: absolute;
+  width: 58px;
+  height: 58px;
+  filter: drop-shadow(0 0 14px rgba(163, 230, 53, 0.9));
+}
+
+/* Village Lynch & Lover Heartbreak FX */
+.game-werewolf .ww-cin-noose-svg {
+  position: absolute;
+  top: -12px;
+  width: 112px;
+  height: 156px;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.75));
+}
+
+.game-werewolf .ww-cin-verdict-ring {
+  position: absolute;
+  width: 156px;
+  height: 156px;
+  border-radius: 50%;
+  border: 4px solid #f59e0b;
+  box-shadow: 0 0 24px rgba(245, 158, 11, 0.8);
+}
+
+.game-werewolf .ww-cin-heart-half {
+  position: absolute;
+  width: 110px;
+  height: 102px;
+  filter: drop-shadow(0 0 14px rgba(244, 63, 94, 0.85));
+}
+
+/* Hunter Draws Gun FX */
+.game-werewolf .ww-cin-hunter-draw-hero {
+  position: relative;
+  width: 280px;
+  height: 204px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.game-werewolf .ww-cin-hunter-actor-wrap {
+  position: relative;
+  width: 146px;
+  height: 190px;
+}
+
+.game-werewolf .ww-cin-hunter-card-pop {
+  position: absolute;
+  left: -26px;
+  bottom: 12px;
+  z-index: 3;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.75));
+}
+
+.game-werewolf .ww-cin-gun-draw-wrap {
+  position: relative;
+  margin-left: -34px;
+  z-index: 4;
+  width: 146px;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 12px rgba(251, 146, 60, 0.55));
+}
+
+.game-werewolf .ww-cin-gun-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.game-werewolf .ww-cin-gun-glint {
+  position: absolute;
+  top: 14px;
+  left: 44px;
+  width: 22px;
+  height: 26px;
+  background: linear-gradient(110deg, transparent, rgba(255, 255, 255, 0.92), transparent);
+  transform: skewX(-24deg);
+  pointer-events: none;
+}
+
+.game-werewolf .ww-cin-cock-spark {
+  position: absolute;
+  left: 22px;
+  top: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #fde047 45%, rgba(249, 115, 22, 0) 75%);
+  pointer-events: none;
+}
+
+.game-werewolf .ww-cin-draw-reticle {
+  position: absolute;
+  right: -8px;
+  top: 44px;
+  width: 56px;
+  height: 56px;
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.9));
+}
+
+/* Hunter Shoots Target Dual-Actor Showdown */
+.game-werewolf .ww-cin-duel-row {
+  position: relative;
+  width: min(490px, 92vw);
+  height: 204px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.game-werewolf .ww-cin-shooter-col {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.game-werewolf .ww-cin-shooter-actor,
+.game-werewolf .ww-cin-target-actor {
+  position: relative;
+  width: 122px;
+  height: 162px;
+  display: grid;
+  place-items: center;
+}
+
+.game-werewolf .ww-cin-gun-fire-wrap {
+  position: relative;
+  width: 124px;
+  margin-left: -30px;
+  margin-top: -12px;
+  z-index: 4;
+  transform-origin: 20% 60%;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.78));
+}
+
+.game-werewolf .ww-cin-muzzle-flash {
+  position: absolute;
+  right: -34px;
+  top: -14px;
+  width: 66px;
+  height: 66px;
+  filter: drop-shadow(0 0 16px rgba(253, 224, 71, 0.95));
+}
+
+.game-werewolf .ww-cin-gun-smoke {
+  position: absolute;
+  right: -12px;
+  top: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(226, 232, 240, 0.78) 0%, rgba(148, 163, 184, 0) 72%);
+  filter: blur(2px);
+}
+
+.game-werewolf .ww-cin-bullet-lane {
+  position: relative;
+  flex: 1;
+  min-width: 64px;
+  height: 44px;
+  margin-top: -22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.game-werewolf .ww-cin-bullet-tracer {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  transform-origin: left center;
+  background: linear-gradient(90deg, rgba(253, 224, 71, 0.15) 0%, #fde047 55%, #ffffff 100%);
+  box-shadow: 0 0 14px rgba(251, 146, 60, 0.95);
+}
+
+.game-werewolf .ww-cin-bullet-slug {
+  position: absolute;
+  width: 22px;
+  height: 8px;
+  border-radius: 2px 999px 999px 2px;
+  background: linear-gradient(90deg, #f97316, #fef08a 55%, #ffffff);
+  box-shadow: 0 0 16px rgba(253, 224, 71, 1), 0 0 28px rgba(239, 68, 68, 0.85);
+}
+
+.game-werewolf .ww-cin-target-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.game-werewolf .ww-cin-target-crosshair {
+  position: absolute;
+  width: 96px;
+  height: 96px;
+  z-index: 4;
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.95));
+}
+
+.game-werewolf .ww-cin-bullet-impact {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 4px solid #fde047;
+  background: radial-gradient(circle, rgba(254, 240, 138, 0.72) 0%, rgba(239, 68, 68, 0.45) 48%, rgba(239, 68, 68, 0) 76%);
+  box-shadow: 0 0 26px rgba(239, 68, 68, 0.92);
+  z-index: 5;
+}
+
+.game-werewolf .ww-cin-duel-tag {
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(15, 20, 34, 0.9);
+  border: 1px solid rgba(232, 195, 116, 0.65);
+  color: #fde68a;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.game-werewolf .ww-cin-duel-tag-victim {
+  position: relative;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  margin-top: -4px;
+  background: rgba(120, 20, 30, 0.94);
+  border-color: rgba(255, 128, 140, 0.8);
+  color: #ffe4e6;
+}
+
+/* Caption Card Below Center Spotlight */
+.game-werewolf .ww-cin-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  max-width: min(440px, 88vw);
+  padding: 10px 18px;
+  border-radius: 14px;
+  text-align: center;
+  background: rgba(13, 18, 32, 0.92);
+  border: 1.5px solid rgba(255, 128, 140, 0.65);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(8px);
+  color: #fff5f5;
+}
+
+.game-werewolf .ww-cin-cause-witch_poison .ww-cin-caption {
+  border-color: rgba(163, 230, 53, 0.72);
+  box-shadow: 0 14px 36px rgba(24, 8, 44, 0.78), 0 0 22px rgba(132, 204, 22, 0.25);
+}
+
+.game-werewolf .ww-cin-hunter-draw .ww-cin-caption,
+.game-werewolf .ww-cin-hunter-shoot .ww-cin-caption {
+  border-color: rgba(251, 146, 60, 0.78);
+  box-shadow: 0 14px 36px rgba(32, 8, 12, 0.8), 0 0 24px rgba(239, 68, 68, 0.3);
+}
+
+.game-werewolf .ww-cin-badge {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #fda4af;
+}
+
+.game-werewolf .ww-cin-cause-witch_poison .ww-cin-badge {
+  color: #bef264;
+}
+
+.game-werewolf .ww-cin-hunter-draw .ww-cin-badge,
+.game-werewolf .ww-cin-hunter-shoot .ww-cin-badge {
+  color: #fdba74;
+}
+
+.game-werewolf .ww-cin-title {
+  font-size: 1.02rem;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.game-werewolf .ww-cin-subtitle {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  line-height: 1.3;
+}
+
+.game-werewolf .ww-cin-revealed-role {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(232, 195, 116, 0.45);
+  font-size: 0.8rem;
+  color: #fde68a;
+}
+
 .game-werewolf .ww-seat-card.is-winner {
   border-color: var(--ww-emerald);
   box-shadow: 0 0 0 2px rgba(76, 194, 138, 0.55), 0 8px 20px rgba(0, 0, 0, 0.7);
@@ -2242,6 +2807,28 @@
     font-size: 0.62rem;
     padding: 0 5px;
   }
+
+  .game-werewolf .ww-cinematic-layer {
+    padding: 78px 14px 96px;
+  }
+
+  .game-werewolf .ww-cin-actor-flight {
+    width: 146px;
+    height: 168px;
+  }
+
+  .game-werewolf .ww-cin-victim-figure {
+    width: 120px;
+    height: 156px;
+  }
+
+  .game-werewolf .ww-cin-duel-row {
+    height: 164px;
+  }
+
+  .game-werewolf .ww-cin-caption {
+    padding: 7px 14px;
+  }
 }
 
 /* Very Short Desktop Viewports (e.g. 1024x480): keep Witch/multi-control bar compact above seat #9 */
@@ -2429,6 +3016,43 @@
     width: 100%;
     max-width: none;
     max-height: none;
+  }
+
+  .game-werewolf .ww-cinematic-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 38;
+    padding: 16px 10px;
+  }
+
+  .game-werewolf .ww-cin-actor-flight {
+    width: 144px;
+    height: 170px;
+  }
+
+  .game-werewolf .ww-cin-victim-figure {
+    width: 120px;
+    height: 158px;
+  }
+
+  .game-werewolf .ww-cin-duel-row {
+    height: 166px;
+    gap: 2px;
+  }
+
+  .game-werewolf .ww-cin-shooter-actor,
+  .game-werewolf .ww-cin-target-actor {
+    width: 92px;
+    height: 126px;
+  }
+
+  .game-werewolf .ww-cin-gun-fire-wrap {
+    width: 88px;
+    margin-left: -22px;
+  }
+
+  .game-werewolf .ww-cin-bullet-lane {
+    min-width: 36px;
   }
 }
 
